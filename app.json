@@ -16,8 +16,7 @@
     "updates": {
       "fallbackToCacheTimeout": 0,
       "enabled": true,
-      "checkAutomatically": "ON_LOAD",
-      "url": "https://u.expo.dev/REPLACE_WITH_PROJECT_ID"
+      "checkAutomatically": "ON_LOAD"
     },
 
     "runtimeVersion": {
@@ -47,12 +46,6 @@
     "plugins": [
       "expo-font"
     ],
-
-    "extra": {
-      "eas": {
-        "projectId": "REPLACE_WITH_PROJECT_ID"
-      }
-    },
 
     "owner": "teddy2026"
   }
