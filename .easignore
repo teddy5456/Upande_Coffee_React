@@ -1,0 +1,7 @@
+# Files that should not be uploaded to EAS Build
+node_modules/
+.expo/
+dist/
+*.apk
+*.aab
+.git/
