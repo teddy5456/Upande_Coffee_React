@@ -19,6 +19,8 @@ import {
   OutturnStatement,
   BlockSummaryRow,
   MoistureReading,
+  CoffeeSeason,
+  ActiveSeason,
 } from '../types';
 
 let _onAuthFailure: (() => void) | null = null;
@@ -764,4 +766,80 @@ export async function runFrappeReport(reportName: string, filters: object = {}):
   );
   const m = res?.message ?? {};
   return { columns: m.columns ?? [], result: m.result ?? [] };
+}
+
+// ── Coffee Season ────────────────────────────────────────────────────────────
+
+export async function getActiveSeason(): Promise<ActiveSeason | null> {
+  const res = await apiPost<{ message?: any }>(
+    'coffee_harvest.coffee_harvest.doctype.coffee_season.coffee_season.get_active_season',
+    {}
+  );
+  const m = res?.message;
+  if (!m || !m.name) return null;
+  return {
+    name: String(m.name),
+    season_name: String(m.season_name ?? m.name),
+    start_date: String(m.start_date ?? ''),
+    end_date: String(m.end_date ?? ''),
+    default_bucket_rate: m.default_bucket_rate != null ? Number(m.default_bucket_rate) : undefined,
+    target_cherry_kg: m.target_cherry_kg != null ? Number(m.target_cherry_kg) : undefined,
+    cafe_certified: (m.cafe_certified ? 1 : 0) as 0 | 1,
+    ra_certified: (m.ra_certified ? 1 : 0) as 0 | 1,
+    notes: m.notes ?? '',
+  };
+}
+
+export async function listCoffeeSeasons(): Promise<CoffeeSeason[]> {
+  const res = await apiPost<{ message?: any[] }>('frappe.client.get_list', {
+    doctype: 'Coffee Season',
+    fields: [
+      'name',
+      'season_name',
+      'is_active',
+      'start_date',
+      'end_date',
+      'default_bucket_rate',
+      'target_cherry_kg',
+      'cafe_certified',
+      'ra_certified',
+      'notes',
+    ],
+    order_by: 'start_date desc',
+    limit_page_length: 50,
+  });
+  const rows = Array.isArray(res.message) ? res.message : [];
+  return rows.map((r: any) => ({
+    name: String(r.name ?? ''),
+    season_name: String(r.season_name ?? r.name ?? ''),
+    is_active: (r.is_active ? 1 : 0) as 0 | 1,
+    start_date: String(r.start_date ?? ''),
+    end_date: String(r.end_date ?? ''),
+    default_bucket_rate: r.default_bucket_rate != null ? Number(r.default_bucket_rate) : undefined,
+    target_cherry_kg: r.target_cherry_kg != null ? Number(r.target_cherry_kg) : undefined,
+    cafe_certified: (r.cafe_certified ? 1 : 0) as 0 | 1,
+    ra_certified: (r.ra_certified ? 1 : 0) as 0 | 1,
+    notes: r.notes ?? '',
+  }));
+}
+
+export async function createCoffeeSeason(payload: Omit<CoffeeSeason, 'name'>): Promise<{ name: string }> {
+  const res = await apiPost<{ message?: any }>('frappe.client.insert', {
+    doc: { doctype: 'Coffee Season', ...payload },
+  });
+  return { name: String(res?.message?.name ?? '') };
+}
+
+export async function updateCoffeeSeason(name: string, patch: Partial<CoffeeSeason>): Promise<void> {
+  await apiPost('frappe.client.set_value', {
+    doctype: 'Coffee Season',
+    name,
+    fieldname: patch,
+  });
+}
+
+export async function setSeasonActive(name: string): Promise<void> {
+  // The Python validate() handler deactivates the other seasons, so all we
+  // need to do is flip the chosen one to active.
+  await updateCoffeeSeason(name, { is_active: 1 });
 }

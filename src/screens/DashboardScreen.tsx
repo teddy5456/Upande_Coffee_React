@@ -38,7 +38,7 @@ function fmtKg(n: number): string {
 
 export default function DashboardScreen() {
   const navigation = useNavigation<any>();
-  const { fullName, isConnected, isHarvestUser } = useApp();
+  const { fullName, isConnected, isHarvestUser, activeSeason } = useApp();
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -112,6 +112,27 @@ export default function DashboardScreen() {
           </View>
         )}
       </View>
+
+      {/* Season banner */}
+      {activeSeason ? (
+        <TouchableOpacity
+          style={styles.seasonBanner}
+          onPress={() => navigation.navigate('Season')}
+          activeOpacity={0.85}
+        >
+          <View style={styles.seasonBannerIcon}>
+            <Ionicons name="calendar" size={14} color="#fff" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.seasonBannerLabel}>SEASON</Text>
+            <Text style={styles.seasonBannerName} numberOfLines={1}>{activeSeason.season_name}</Text>
+          </View>
+          <Text style={styles.seasonBannerDates} numberOfLines={1}>
+            {activeSeason.start_date?.slice(5)} → {activeSeason.end_date?.slice(5)}
+          </Text>
+          <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+        </TouchableOpacity>
+      ) : null}
 
       {loading ? (
         <View style={styles.loadingBox}>
@@ -272,6 +293,27 @@ const styles = StyleSheet.create({
   offlineText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.xs, color: colors.warning },
 
   kicker: { fontFamily: fontFamily.semiBold, fontSize: fontSize.xs, color: colors.textMuted, letterSpacing: 1.5, marginBottom: spacing.sm },
+
+  seasonBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: borderRadius.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
+  },
+  seasonBannerIcon: {
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: '#A8261C',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  seasonBannerLabel: { fontFamily: fontFamily.semiBold, fontSize: 9, color: colors.textMuted, letterSpacing: 1 },
+  seasonBannerName: { fontFamily: fontFamily.semiBold, fontSize: fontSize.sm, color: colors.text, marginTop: 1 },
+  seasonBannerDates: { fontFamily: fontFamily.medium, fontSize: fontSize.xs, color: colors.textMuted },
 
   row: { flexDirection: 'row' },
 

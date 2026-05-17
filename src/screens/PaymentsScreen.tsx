@@ -37,7 +37,7 @@ function fmtKES(n: number): string {
 
 export default function PaymentsScreen() {
   const insets = useSafeAreaInsets();
-  const { pushLog } = useApp();
+  const { pushLog, activeSeason } = useApp();
   const [harvesters, setHarvesters] = useState<Harvester[]>([]);
   const [rows, setRows] = useState<CoffeePayment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,8 +47,17 @@ export default function PaymentsScreen() {
   const [date, setDate] = useState(todayISO());
   const [harvester, setHarvester] = useState('');
   const [buckets, setBuckets] = useState('');
-  const [rate, setRate] = useState('100');
+  // Default rate comes from the active season; otherwise fall back to KES 100.
+  const seasonRate = activeSeason?.default_bucket_rate?.toString() ?? '100';
+  const [rate, setRate] = useState(seasonRate);
   const [remark, setRemark] = useState('');
+
+  // If the active season's rate changes (e.g. user switches active season
+  // while this screen is mounted) update the default unless the user has
+  // already typed something different.
+  useEffect(() => {
+    setRate((prev) => (prev === '100' || prev === '' ? seasonRate : prev));
+  }, [seasonRate]);
   const [unpaid, setUnpaid] = useState<{ buckets: number; logs: string[] }>({ buckets: 0, logs: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -191,6 +200,15 @@ export default function PaymentsScreen() {
                 <TextInput style={styles.inputText} value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" placeholderTextColor={colors.textMuted} />
               </View>
 
+              {activeSeason ? (
+                <View style={styles.seasonHint}>
+                  <Ionicons name="calendar" size={12} color={colors.textSecondary} />
+                  <Text style={styles.seasonHintText}>
+                    {activeSeason.season_name} · default {activeSeason.default_bucket_rate ?? 100} KES/bucket
+                  </Text>
+                </View>
+              ) : null}
+
               <View style={{ flexDirection: 'row', gap: spacing.sm }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>Buckets</Text>
@@ -288,6 +306,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   unpaidText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.xs, color: '#B45309' },
+
+  seasonHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.md, paddingHorizontal: spacing.sm },
+  seasonHintText: { fontFamily: fontFamily.medium, fontSize: fontSize.xs, color: colors.textSecondary },
 
   totalRow: {
     flexDirection: 'row',

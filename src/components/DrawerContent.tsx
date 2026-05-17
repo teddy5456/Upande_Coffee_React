@@ -26,6 +26,7 @@ const NAV_ITEMS: { label: string; icon: keyof typeof Ionicons.glyphMap; tab: str
   { label: 'Outturn', icon: 'cube-outline', tab: 'Outturn' },
   { label: 'Payments', icon: 'cash-outline', tab: 'Payments' },
   { label: 'Reports', icon: 'bar-chart-outline', tab: 'Reports' },
+  { label: 'Season', icon: 'calendar-outline', tab: 'Season' },
   { label: 'Settings', icon: 'cog-outline', tab: 'Settings' },
 ];
 

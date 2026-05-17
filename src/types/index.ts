@@ -145,3 +145,30 @@ export interface DashboardStats {
 }
 
 export type SyncStatus = 'pending' | 'syncing' | 'failed' | 'synced';
+
+// ── Coffee Season ────────────────────────────────────────────────────────────
+
+export interface CoffeeSeason {
+  name: string;
+  season_name: string;
+  is_active: 0 | 1;
+  start_date: string;
+  end_date: string;
+  default_bucket_rate?: number;
+  target_cherry_kg?: number;
+  cafe_certified?: 0 | 1;
+  ra_certified?: 0 | 1;
+  notes?: string;
+}
+
+export interface ActiveSeason {
+  name: string;
+  season_name: string;
+  start_date: string;
+  end_date: string;
+  default_bucket_rate?: number;
+  target_cherry_kg?: number;
+  cafe_certified?: 0 | 1;
+  ra_certified?: 0 | 1;
+  notes?: string;
+}

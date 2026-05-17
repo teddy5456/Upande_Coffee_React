@@ -8,8 +8,9 @@ import {
   getUserEmail as getStoredUserEmail,
   getUserRoles as getStoredUserRoles,
 } from '../database/settings';
-import { registerAuthFailureHandler } from '../services/api';
+import { registerAuthFailureHandler, getActiveSeason } from '../services/api';
 import { preloadSounds, unloadSounds } from '../utils/feedback';
+import { ActiveSeason } from '../types';
 
 export interface SyncLog {
   id: string;
@@ -29,6 +30,8 @@ interface AppContextType {
   isConnected: boolean;
   isSyncing: boolean;
   logs: SyncLog[];
+  activeSeason: ActiveSeason | null;
+  refreshActiveSeason: () => Promise<void>;
   pushLog: (type: SyncLog['type'], message: string) => void;
   setLoggedIn: (value: boolean) => void;
   setFullName: (name: string) => void;
@@ -49,6 +52,8 @@ const AppContext = createContext<AppContextType>({
   isConnected: true,
   isSyncing: false,
   logs: [],
+  activeSeason: null,
+  refreshActiveSeason: async () => {},
   pushLog: () => {},
   setLoggedIn: () => {},
   setFullName: () => {},
@@ -66,6 +71,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [userEmail, setUserEmail] = useState('');
   const [logs, setLogs] = useState<SyncLog[]>([]);
   const [isSyncing] = useState(false);
+  const [activeSeason, setActiveSeason] = useState<ActiveSeason | null>(null);
   const { isConnected, forceCheck } = useNetworkStatus();
   const prevConnected = useRef<boolean | null>(null);
 
@@ -121,6 +127,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await forceCheck();
   }, [forceCheck, pushLog]);
 
+  const refreshActiveSeason = useCallback(async () => {
+    try {
+      const s = await getActiveSeason();
+      setActiveSeason(s);
+    } catch {
+      // Endpoint may not be deployed yet on older servers — fail silently.
+    }
+  }, []);
+
+  // Refresh active season on login + whenever we come back online.
+  useEffect(() => {
+    if (isReady && isLoggedIn) refreshActiveSeason();
+  }, [isReady, isLoggedIn, refreshActiveSeason]);
+  useEffect(() => {
+    if (isConnected && isReady && isLoggedIn) refreshActiveSeason();
+  }, [isConnected, isReady, isLoggedIn, refreshActiveSeason]);
+
   const logout = useCallback(async () => {
     await clearAuthStorage();
     setLoggedIn(false);
@@ -146,6 +169,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isConnected,
         isSyncing,
         logs,
+        activeSeason,
+        refreshActiveSeason,
         pushLog,
         setLoggedIn,
         setFullName,

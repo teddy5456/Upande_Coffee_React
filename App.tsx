@@ -25,6 +25,7 @@ import BookingsScreen from './src/screens/BookingsScreen';
 import OutturnScreen from './src/screens/OutturnScreen';
 import PaymentsScreen from './src/screens/PaymentsScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
+import SeasonScreen from './src/screens/SeasonScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import DrawerMenu from './src/components/DrawerContent';
 import UpdatePrompt from './src/components/UpdatePrompt';
@@ -44,6 +45,7 @@ const TAB_ICONS: Record<string, { outline: keyof typeof Ionicons.glyphMap; fille
   Outturn: { outline: 'cube-outline', filled: 'cube' },
   Payments: { outline: 'cash-outline', filled: 'cash' },
   Reports: { outline: 'bar-chart-outline', filled: 'bar-chart' },
+  Season: { outline: 'calendar-outline', filled: 'calendar' },
   Settings: { outline: 'cog-outline', filled: 'cog' },
 };
 
@@ -136,6 +138,7 @@ function AppContent() {
         <Tab.Screen name="Drying" component={DryingScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Drying' }} />
         <Tab.Screen name="Outturn" component={OutturnScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Outturn Statements' }} />
         <Tab.Screen name="Payments" component={PaymentsScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Payments' }} />
+        <Tab.Screen name="Season" component={SeasonScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Season' }} />
         <Tab.Screen name="Settings" component={SettingsScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Settings' }} />
       </Tab.Navigator>
 
