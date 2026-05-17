@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
@@ -15,32 +14,24 @@ import { useApp } from '../context/AppContext';
 import Dropdown, { DropdownOption } from '../components/Dropdown';
 import EmptyState from '../components/EmptyState';
 import SectionHeader from '../components/SectionHeader';
+import QRScanner from '../components/QRScanner';
 import {
-  fetchHarvesters,
   fetchBlocks,
-  createHarvestLog,
   listHarvestLogs,
+  logScannedHarvest,
 } from '../services/api';
-import {
-  getCachedHarvesters,
-  getCachedBlocks,
-} from '../database/settings';
-import { onScanSuccess, onScanError, lightHaptic } from '../utils/feedback';
-import { HarvestLog, Harvester } from '../types';
+import { getCachedBlocks } from '../database/settings';
+import { lightHaptic } from '../utils/feedback';
+import { HarvestLog } from '../types';
 
 function todayISO(): string { return new Date().toISOString().slice(0, 10); }
 
 export default function HarvestScreen() {
   const { pushLog, isConnected } = useApp();
 
-  const [harvesters, setHarvesters] = useState<Harvester[]>([]);
   const [blocks, setBlocks] = useState<{ name: string; warehouse_name: string }[]>([]);
-
   const [block, setBlock] = useState('');
-  const [harvesterId, setHarvesterId] = useState('');
-  const [buckets, setBuckets] = useState('1');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const [recent, setRecent] = useState<HarvestLog[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,35 +41,24 @@ export default function HarvestScreen() {
     () => blocks.map((b) => ({ value: b.name, label: b.warehouse_name, sublabel: b.name })),
     [blocks]
   );
-  const harvesterOptions: DropdownOption[] = useMemo(
-    () =>
-      harvesters.map((h) => ({
-        value: h.harvester_id || h.name,
-        label: h.harvester_id || h.name,
-        sublabel: h.national_id || h.employee_id || '',
-      })),
-    [harvesters]
-  );
 
-  // Load cached lookups instantly, then refresh in background.
+  const selectedBlockLabel = useMemo(() => {
+    const b = blocks.find((x) => x.name === block);
+    return b?.warehouse_name ?? block;
+  }, [blocks, block]);
+
   useEffect(() => {
     (async () => {
-      const [hc, bc] = await Promise.all([getCachedHarvesters(), getCachedBlocks()]);
-      if (hc?.data) setHarvesters(hc.data);
+      const bc = await getCachedBlocks();
       if (bc?.data) setBlocks(bc.data);
-      try {
-        const [hs, bs] = await Promise.all([fetchHarvesters(), fetchBlocks()]);
-        setHarvesters(hs);
-        setBlocks(bs);
-      } catch {}
+      try { setBlocks(await fetchBlocks()); } catch {}
     })();
   }, []);
 
   const loadRecent = useCallback(async () => {
     try {
       const t = todayISO();
-      const rows = await listHarvestLogs(t, t);
-      setRecent(rows);
+      setRecent(await listHarvestLogs(t, t));
     } catch (e: any) {
       pushLog('error', `Could not load logs: ${e?.message ?? 'unknown error'}`);
     } finally {
@@ -89,34 +69,41 @@ export default function HarvestScreen() {
 
   useEffect(() => { loadRecent(); }, [loadRecent]);
 
-  async function save() {
-    setError('');
-    const n = parseInt(buckets, 10);
-    if (!block) return setError('Pick a block');
-    if (!harvesterId) return setError('Pick a harvester');
-    if (!n || n < 1) return setError('Buckets must be at least 1');
-
-    if (!isConnected) {
-      setError('You are offline — connect to sync.');
+  function startScanning() {
+    if (!block) {
+      pushLog('warning', 'Pick a block before scanning');
       return;
     }
-
-    setSaving(true);
-    try {
-      await createHarvestLog({ block, harvester_id: harvesterId, bucket_count: n });
-      onScanSuccess();
-      pushLog('success', `Logged ${n} bucket${n === 1 ? '' : 's'} for ${harvesterId} on ${block}`);
-      setBuckets('1');
-      loadRecent();
-    } catch (e: any) {
-      onScanError();
-      setError(e?.message ?? 'Save failed');
-    } finally {
-      setSaving(false);
+    if (!isConnected) {
+      pushLog('warning', 'You are offline — connect to scan');
+      return;
     }
+    lightHaptic();
+    setScannerOpen(true);
   }
 
+  // Called by QRScanner on each successful scan
+  const handleScan = useCallback(
+    async (raw: string) => {
+      const { harvester_id, log_name } = await logScannedHarvest(raw, block);
+      pushLog('success', `${harvester_id} → 1 bucket on ${selectedBlockLabel}`);
+      // Refresh the today list in the background so the new row shows up when
+      // the user closes the scanner.
+      loadRecent();
+      return {
+        label: harvester_id,
+        sublabel: `Logged on ${selectedBlockLabel} · ${log_name}`,
+      };
+    },
+    [block, selectedBlockLabel, pushLog, loadRecent]
+  );
+
+  // ── Derived metrics for today ────────────────────────────────────────────
   const totalBuckets = recent.reduce((s, r) => s + (r.bucket_count || 0), 0);
+  const uniqueHarvesters = new Set(recent.map((r) => r.harvester_id)).size;
+  const myBlockBuckets = block
+    ? recent.filter((r) => r.block === block).reduce((s, r) => s + r.bucket_count, 0)
+    : 0;
 
   return (
     <ScrollView
@@ -131,7 +118,9 @@ export default function HarvestScreen() {
         />
       }
     >
-      <Text style={styles.lead}>Log a harvester's buckets — one entry per harvester per block per day works fine; multiple rows just add up.</Text>
+      <Text style={styles.lead}>
+        Pick the block being harvested, then keep scanning harvester QR codes — each scan logs one bucket.
+      </Text>
 
       <View style={styles.card}>
         <Dropdown
@@ -140,88 +129,44 @@ export default function HarvestScreen() {
           options={blockOptions}
           onChange={(v) => { lightHaptic(); setBlock(v); }}
           placeholder="Pick the block being picked…"
-          error={!!error && !block}
-        />
-        <View style={{ height: spacing.md }} />
-        <Dropdown
-          label="Harvester"
-          value={harvesterId}
-          options={harvesterOptions}
-          onChange={(v) => { lightHaptic(); setHarvesterId(v); }}
-          placeholder="Pick the harvester…"
-          error={!!error && !harvesterId}
         />
 
-        <View style={{ height: spacing.md }} />
-        <Text style={styles.label}>Buckets</Text>
-        <View style={[styles.bucketRow, !!error && (!parseInt(buckets, 10) || parseInt(buckets, 10) < 1) && styles.bucketRowError]}>
-          <TouchableOpacity
-            onPress={() => { lightHaptic(); setBuckets(String(Math.max(1, (parseInt(buckets, 10) || 1) - 1))); }}
-            style={styles.stepBtn}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="remove" size={20} color={colors.text} />
-          </TouchableOpacity>
-          <TextInput
-            style={styles.bucketInput}
-            value={buckets}
-            onChangeText={setBuckets}
-            keyboardType="number-pad"
-            placeholder="1"
-            placeholderTextColor={colors.textMuted}
-            textAlign="center"
-          />
-          <TouchableOpacity
-            onPress={() => { lightHaptic(); setBuckets(String((parseInt(buckets, 10) || 0) + 1)); }}
-            style={styles.stepBtn}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="add" size={20} color={colors.text} />
-          </TouchableOpacity>
-        </View>
-
-        {error ? (
-          <View style={styles.errBox}>
-            <Ionicons name="alert-circle" size={14} color={colors.error} />
-            <Text style={styles.errText}>{error}</Text>
+        {block ? (
+          <View style={styles.blockSummary}>
+            <View style={styles.blockSummaryRow}>
+              <Ionicons name="leaf" size={14} color="#16A34A" />
+              <Text style={styles.blockSummaryText}>
+                {myBlockBuckets} bucket{myBlockBuckets === 1 ? '' : 's'} logged on this block today
+              </Text>
+            </View>
           </View>
         ) : null}
 
         <TouchableOpacity
-          style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-          onPress={save}
-          disabled={saving}
-          activeOpacity={0.8}
+          style={[styles.scanBtn, !block && styles.scanBtnDisabled]}
+          onPress={startScanning}
+          activeOpacity={0.85}
+          disabled={!block}
         >
-          {saving ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
-              <Text style={styles.saveText}>Save Harvest Log</Text>
-            </>
-          )}
+          <View style={styles.scanIconWrap}>
+            <Ionicons name="scan" size={22} color="#fff" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.scanBtnTitle}>{block ? 'Start scanning' : 'Pick a block first'}</Text>
+            <Text style={styles.scanBtnSub}>
+              {block ? 'Scan one harvester after another — 1 bucket per scan' : 'The scanner opens once you pick a block'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#fff" />
         </TouchableOpacity>
       </View>
 
       <View style={styles.summaryRow}>
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>TODAY</Text>
-          <Text style={styles.summaryValue}>{totalBuckets}</Text>
-          <Text style={styles.summarySub}>buckets across estate</Text>
-        </View>
+        <SummaryCol label="TODAY" value={totalBuckets} sub="buckets across estate" />
         <View style={styles.summaryDivider} />
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>HARVESTERS</Text>
-          <Text style={styles.summaryValue}>{new Set(recent.map((r) => r.harvester_id)).size}</Text>
-          <Text style={styles.summarySub}>active today</Text>
-        </View>
+        <SummaryCol label="HARVESTERS" value={uniqueHarvesters} sub="active today" />
         <View style={styles.summaryDivider} />
-        <View style={styles.summaryItem}>
-          <Text style={styles.summaryLabel}>LOGS</Text>
-          <Text style={styles.summaryValue}>{recent.length}</Text>
-          <Text style={styles.summarySub}>entries</Text>
-        </View>
+        <SummaryCol label="LOGS" value={recent.length} sub="entries" />
       </View>
 
       <SectionHeader title="Today's logs" />
@@ -259,7 +204,25 @@ export default function HarvestScreen() {
       )}
 
       <View style={{ height: spacing.xxl }} />
+
+      <QRScanner
+        visible={scannerOpen}
+        title="Scan harvester"
+        subtitle={`Logging buckets on ${selectedBlockLabel}`}
+        onScan={handleScan}
+        onClose={() => setScannerOpen(false)}
+      />
     </ScrollView>
+  );
+}
+
+function SummaryCol({ label, value, sub }: { label: string; value: number; sub: string }) {
+  return (
+    <View style={styles.summaryItem}>
+      <Text style={styles.summaryLabel}>{label}</Text>
+      <Text style={styles.summaryValue}>{value}</Text>
+      <Text style={styles.summarySub}>{sub}</Text>
+    </View>
   );
 }
 
@@ -278,50 +241,28 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
 
-  label: { fontFamily: fontFamily.semiBold, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing.sm },
+  blockSummary: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  blockSummaryRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  blockSummaryText: { fontFamily: fontFamily.medium, fontSize: fontSize.xs, color: colors.textSecondary },
 
-  bucketRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.background,
-    borderRadius: borderRadius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  bucketRowError: { borderColor: colors.error, borderWidth: 1.5 },
-  stepBtn: {
-    width: 48, height: 48,
-    justifyContent: 'center', alignItems: 'center',
-    backgroundColor: colors.surfaceAlt,
-  },
-  bucketInput: {
-    flex: 1,
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.xl,
-    color: colors.text,
-    paddingVertical: spacing.md,
-  },
-
-  errBox: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    backgroundColor: 'rgba(239, 68, 68, 0.06)',
-    padding: spacing.md,
-    borderRadius: borderRadius.sm,
-    marginTop: spacing.md,
-  },
-  errText: { flex: 1, fontFamily: fontFamily.regular, fontSize: fontSize.sm, color: colors.error },
-
-  saveBtn: {
+  scanBtn: {
     marginTop: spacing.lg,
     backgroundColor: colors.primary,
-    borderRadius: borderRadius.md,
-    paddingVertical: spacing.md,
+    borderRadius: borderRadius.lg,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.lg,
     flexDirection: 'row',
-    alignItems: 'center', justifyContent: 'center',
-    gap: spacing.sm,
+    alignItems: 'center',
+    gap: spacing.md,
   },
-  saveText: { fontFamily: fontFamily.bold, fontSize: fontSize.md, color: '#fff' },
+  scanBtnDisabled: { opacity: 0.5 },
+  scanIconWrap: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: '#ffffff22',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  scanBtnTitle: { fontFamily: fontFamily.bold, fontSize: fontSize.md, color: '#fff' },
+  scanBtnSub: { fontFamily: fontFamily.regular, fontSize: fontSize.xs, color: '#ffffffaa', marginTop: 2 },
 
   summaryRow: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -23,12 +23,26 @@ import {
   createHarvestPickup,
   submitHarvestPickup,
   listHarvestPickups,
+  getBlocksWithAvailableBuckets,
+  getAvailableBucketsForBlock,
+  markLogsPicked,
 } from '../services/api';
-import { getCachedBlocks } from '../database/settings';
 import { lightHaptic, successHaptic } from '../utils/feedback';
 import { HarvestPickup } from '../types';
 
-interface PickupRow { id: string; block: string; bucket_count: string; weight_kg: string; }
+interface PickupRow {
+  id: string;
+  block: string;
+  bucket_count: string;
+  weight_kg: string;
+  available: number;
+}
+
+interface AvailableBlock {
+  block: string;
+  warehouse_name: string;
+  available_buckets: number;
+}
 
 function todayISO(): string { return new Date().toISOString().slice(0, 10); }
 
@@ -36,7 +50,8 @@ export default function PickupScreen() {
   const { pushLog } = useApp();
   const insets = useSafeAreaInsets();
 
-  const [blocks, setBlocks] = useState<{ name: string; warehouse_name: string }[]>([]);
+  const [availableBlocks, setAvailableBlocks] = useState<AvailableBlock[]>([]);
+  const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [pickups, setPickups] = useState<HarvestPickup[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -45,24 +60,55 @@ export default function PickupScreen() {
   const [date, setDate] = useState(todayISO());
   const [tractor, setTractor] = useState('');
   const [withWeights, setWithWeights] = useState(false);
-  const [rows, setRows] = useState<PickupRow[]>([{ id: '1', block: '', bucket_count: '', weight_kg: '' }]);
+  const [rows, setRows] = useState<PickupRow[]>([
+    { id: '1', block: '', bucket_count: '', weight_kg: '', available: 0 },
+  ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const blockOptions: DropdownOption[] = blocks.map((b) => ({ value: b.name, label: b.warehouse_name }));
+  // ── Block options: blocks with available_buckets > 0 ───────────────────────
+  // Blocks already added to other rows get pulled out so the user can't
+  // double-book the same block in one pickup.
+  const usedBlocks = useMemo(() => new Set(rows.map((r) => r.block).filter(Boolean)), [rows]);
 
-  useEffect(() => {
-    (async () => {
-      const bc = await getCachedBlocks();
-      if (bc?.data) setBlocks(bc.data);
-      try { setBlocks(await fetchBlocks()); } catch {}
-    })();
-  }, []);
+  const blockOptionsFor = useCallback(
+    (currentRowBlock: string): DropdownOption[] =>
+      availableBlocks
+        .filter((b) => b.block === currentRowBlock || !usedBlocks.has(b.block))
+        .map((b) => ({
+          value: b.block,
+          label: b.warehouse_name,
+          sublabel: `${b.available_buckets} bucket${b.available_buckets === 1 ? '' : 's'} available today`,
+        })),
+    [availableBlocks, usedBlocks]
+  );
+
+  const loadAvailableBlocks = useCallback(async () => {
+    setLoadingBlocks(true);
+    try {
+      const [summary, allBlocks] = await Promise.all([
+        getBlocksWithAvailableBuckets(),
+        fetchBlocks().catch(() => [] as { name: string; warehouse_name: string }[]),
+      ]);
+      const nameToLabel = new Map(allBlocks.map((b) => [b.name, b.warehouse_name]));
+      setAvailableBlocks(
+        summary.map((s) => ({
+          block: s.block,
+          warehouse_name: nameToLabel.get(s.block) ?? s.block,
+          available_buckets: s.available_buckets,
+        }))
+      );
+    } catch (e: any) {
+      pushLog('error', `Could not check bucket availability: ${e?.message ?? ''}`);
+      setAvailableBlocks([]);
+    } finally {
+      setLoadingBlocks(false);
+    }
+  }, [pushLog]);
 
   const load = useCallback(async () => {
     try {
-      const rows = await listHarvestPickups(50);
-      setPickups(rows);
+      setPickups(await listHarvestPickups(50));
     } catch (e: any) {
       pushLog('error', e?.message ?? 'Could not load pickups');
     } finally {
@@ -73,8 +119,17 @@ export default function PickupScreen() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Refresh available blocks whenever the creator opens, so the count reflects
+  // the latest Harvest Log activity.
+  useEffect(() => {
+    if (creatorOpen) loadAvailableBlocks();
+  }, [creatorOpen, loadAvailableBlocks]);
+
   function addRow() {
-    setRows((r) => [...r, { id: String(Date.now()), block: '', bucket_count: '', weight_kg: '' }]);
+    setRows((r) => [
+      ...r,
+      { id: String(Date.now()), block: '', bucket_count: '', weight_kg: '', available: 0 },
+    ]);
   }
 
   function removeRow(id: string) {
@@ -85,10 +140,43 @@ export default function PickupScreen() {
     setRows((r) => r.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   }
 
+  // When a block is picked for a row, also stash the available count so we
+  // can clamp the bucket-count input and show it inline.
+  function handleBlockChange(rowId: string, blockName: string) {
+    const ab = availableBlocks.find((b) => b.block === blockName);
+    updateRow(rowId, {
+      block: blockName,
+      available: ab?.available_buckets ?? 0,
+      bucket_count: ab ? String(ab.available_buckets) : '',
+    });
+  }
+
+  function handleBucketCountChange(rowId: string, raw: string) {
+    const cleaned = raw.replace(/[^\d]/g, '');
+    const row = rows.find((r) => r.id === rowId);
+    if (!row) return;
+    const n = Number(cleaned || 0);
+    if (row.available > 0 && n > row.available) {
+      updateRow(rowId, { bucket_count: String(row.available) });
+      pushLog('warning', `Only ${row.available} bucket${row.available === 1 ? '' : 's'} available on ${row.block}`);
+    } else {
+      updateRow(rowId, { bucket_count: cleaned });
+    }
+  }
+
   async function save() {
     setError('');
     const valid = rows.filter((r) => r.block && Number(r.bucket_count) > 0);
     if (valid.length === 0) return setError('Add at least one block with buckets');
+
+    // Re-check availability against the server in case logs were picked up by
+    // another user between opening the form and pressing Save.
+    for (const r of valid) {
+      if (Number(r.bucket_count) > r.available) {
+        return setError(`Block ${r.block} only has ${r.available} available now — adjust the count`);
+      }
+    }
+
     if (withWeights && valid.some((r) => !(Number(r.weight_kg) > 0))) {
       return setError('All rows need a weight to mark Weighed');
     }
@@ -106,18 +194,44 @@ export default function PickupScreen() {
         })),
       });
 
+      // FIFO-mark Harvest Logs as picked_up, mirroring the desktop after_save
+      // logic on Harvest Pickup. We do this in the app rather than rely on
+      // a server-side hook so the marks are deterministic from the same set
+      // of logs we showed availability for.
+      const allLogsToMark: string[] = [];
+      for (const r of valid) {
+        try {
+          const { logs } = await getAvailableBucketsForBlock(r.block);
+          // Pick the earliest logs whose bucket_count sums up to the count.
+          let remaining = Number(r.bucket_count);
+          for (const l of logs) {
+            if (remaining <= 0) break;
+            allLogsToMark.push(l.name);
+            remaining -= l.bucket_count;
+          }
+        } catch (e: any) {
+          pushLog('warning', `Could not mark logs picked for ${r.block}: ${e?.message ?? ''}`);
+        }
+      }
+      if (allLogsToMark.length > 0) {
+        try {
+          await markLogsPicked(allLogsToMark);
+        } catch (e: any) {
+          pushLog('warning', `Pickup ${created.name} saved but marking logs failed: ${e?.message ?? ''}`);
+        }
+      }
+
       if (withWeights && created.name) {
         try {
           await submitHarvestPickup(created.name);
         } catch (e: any) {
-          // Submission failed but pickup was created — surface as a warning
           pushLog('warning', `Pickup ${created.name} created but submit failed: ${e?.message ?? ''}`);
         }
       }
 
       successHaptic();
       pushLog('success', `Pickup ${created.name} created`);
-      setRows([{ id: '1', block: '', bucket_count: '', weight_kg: '' }]);
+      setRows([{ id: '1', block: '', bucket_count: '', weight_kg: '', available: 0 }]);
       setTractor('');
       setWithWeights(false);
       setCreatorOpen(false);
@@ -138,7 +252,8 @@ export default function PickupScreen() {
         }
       >
         <Text style={styles.lead}>
-          Pickups move cherry from blocks to the wet mill. Create one for each tractor trip, then weigh at the bridge.
+          Pickups collect cherry from blocks that have unpicked Harvest Log buckets today.
+          Only those blocks appear in the picker.
         </Text>
 
         {loading ? (
@@ -191,6 +306,32 @@ export default function PickupScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {loadingBlocks ? (
+                <View style={styles.checking}>
+                  <ActivityIndicator size="small" color={colors.text} />
+                  <Text style={styles.checkingText}>Checking bucket availability…</Text>
+                </View>
+              ) : availableBlocks.length === 0 ? (
+                <View style={styles.warningBox}>
+                  <Ionicons name="alert-circle" size={16} color="#B45309" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.warningTitle}>No buckets to pick up</Text>
+                    <Text style={styles.warningBody}>
+                      No blocks have unpicked Harvest Log buckets today. Add Harvest Log
+                      entries first, or pull-down to refresh.
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.availabilityBox}>
+                  <Ionicons name="checkmark-circle" size={14} color="#16A34A" />
+                  <Text style={styles.availabilityText}>
+                    {availableBlocks.length} block{availableBlocks.length === 1 ? '' : 's'} ready · {' '}
+                    {availableBlocks.reduce((s, b) => s + b.available_buckets, 0)} buckets total
+                  </Text>
+                </View>
+              )}
+
               <Text style={styles.fieldLabel}>Date</Text>
               <View style={styles.input}>
                 <TextInput
@@ -240,11 +381,26 @@ export default function PickupScreen() {
                     )}
                   </View>
                   <Dropdown
-                    placeholder="Block"
+                    placeholder={
+                      availableBlocks.length === 0
+                        ? 'No blocks available today'
+                        : 'Pick a block with available buckets'
+                    }
                     value={r.block}
-                    options={blockOptions}
-                    onChange={(v) => updateRow(r.id, { block: v })}
+                    options={blockOptionsFor(r.block)}
+                    onChange={(v) => handleBlockChange(r.id, v)}
+                    disabled={availableBlocks.length === 0}
                   />
+
+                  {r.block && r.available > 0 ? (
+                    <View style={styles.availPill}>
+                      <Ionicons name="leaf" size={11} color="#16A34A" />
+                      <Text style={styles.availText}>
+                        {r.available} bucket{r.available === 1 ? '' : 's'} available · max for this pickup
+                      </Text>
+                    </View>
+                  ) : null}
+
                   <View style={{ height: spacing.sm }} />
                   <View style={{ flexDirection: 'row', gap: spacing.sm }}>
                     <View style={[styles.input, { flex: 1 }]}>
@@ -252,7 +408,7 @@ export default function PickupScreen() {
                         style={styles.inputText}
                         keyboardType="number-pad"
                         value={r.bucket_count}
-                        onChangeText={(v) => updateRow(r.id, { bucket_count: v })}
+                        onChangeText={(v) => handleBucketCountChange(r.id, v)}
                         placeholder="Buckets"
                         placeholderTextColor={colors.textMuted}
                       />
@@ -273,7 +429,12 @@ export default function PickupScreen() {
                 </View>
               ))}
 
-              <TouchableOpacity onPress={addRow} style={styles.addRow} activeOpacity={0.7}>
+              <TouchableOpacity
+                onPress={addRow}
+                style={[styles.addRow, availableBlocks.length === 0 && { opacity: 0.4 }]}
+                activeOpacity={0.7}
+                disabled={availableBlocks.length === 0 || rows.length >= availableBlocks.length}
+              >
                 <Ionicons name="add-circle-outline" size={16} color={colors.text} />
                 <Text style={styles.addRowText}>Add another block</Text>
               </TouchableOpacity>
@@ -285,7 +446,12 @@ export default function PickupScreen() {
                 </View>
               ) : null}
 
-              <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving} activeOpacity={0.8}>
+              <TouchableOpacity
+                style={[styles.saveBtn, (saving || availableBlocks.length === 0) && { opacity: 0.6 }]}
+                onPress={save}
+                disabled={saving || availableBlocks.length === 0}
+                activeOpacity={0.8}
+              >
                 {saving ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
@@ -339,6 +505,38 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
   sheetTitle: { fontFamily: fontFamily.bold, fontSize: fontSize.xl, color: colors.text },
   closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, justifyContent: 'center', alignItems: 'center' },
+
+  checking: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+  checkingText: { fontFamily: fontFamily.medium, fontSize: fontSize.sm, color: colors.textSecondary },
+
+  warningBox: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    backgroundColor: '#FEF3C7',
+    borderRadius: borderRadius.sm,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  warningTitle: { fontFamily: fontFamily.semiBold, fontSize: fontSize.sm, color: '#B45309' },
+  warningBody: { fontFamily: fontFamily.regular, fontSize: fontSize.xs, color: '#92400E', marginTop: 2, lineHeight: 18 },
+
+  availabilityBox: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#DCFCE7', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.sm },
+  availabilityText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.xs, color: '#16A34A' },
+
+  availPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    backgroundColor: '#DCFCE7',
+    borderRadius: borderRadius.full,
+  },
+  availText: { fontFamily: fontFamily.semiBold, fontSize: 11, color: '#16A34A' },
 
   fieldLabel: { fontFamily: fontFamily.semiBold, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing.sm, marginTop: spacing.sm },
   input: {

@@ -6,47 +6,56 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
-
     "updates": {
       "fallbackToCacheTimeout": 0,
       "enabled": true,
-      "checkAutomatically": "ON_LOAD"
+      "checkAutomatically": "ON_LOAD",
+      "url": "https://u.expo.dev/a48ee1f8-f861-4401-a56f-1c45c0ee3530"
     },
-
     "runtimeVersion": {
       "policy": "appVersion"
     },
-
-    "assetBundlePatterns": ["**/*"],
-
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.upande.kahawatrail"
+      "bundleIdentifier": "com.upande.kahawatrail",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Kahawa Trail uses the camera to scan harvester QR codes for logging buckets and pickups."
+      }
     },
-
     "android": {
       "package": "com.upande.kahawatrail",
       "versionCode": 1,
+      "permissions": ["android.permission.CAMERA"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       }
     },
-
     "web": {
       "favicon": "./assets/favicon.png"
     },
-
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Kahawa Trail uses the camera to scan harvester QR codes for logging buckets and pickups."
+        }
+      ]
     ],
-
-    "owner": "teddy2026"
+    "owner": "teddy2026",
+    "extra": {
+      "eas": {
+        "projectId": "a48ee1f8-f861-4401-a56f-1c45c0ee3530"
+      }
+    }
   }
 }

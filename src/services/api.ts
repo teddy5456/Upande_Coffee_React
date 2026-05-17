@@ -270,6 +270,49 @@ export async function fetchBatches(limit: number = 200): Promise<{ name: string;
 
 // ── Harvest Log ──────────────────────────────────────────────────────────────
 
+/**
+ * Parse a scanned QR string into a harvester_id.
+ * Mirrors the ERP "Continuous Scan & Auto Save" client script: payloads may
+ * be raw IDs or JSON `{"harvester_id": "H-042", ...}`.
+ */
+export function parseHarvesterQr(scanned: string): string {
+  if (!scanned) return '';
+  const raw = scanned.trim();
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && parsed.harvester_id) {
+      return String(parsed.harvester_id).trim();
+    }
+  } catch {
+    // not JSON — treat as raw harvester id
+  }
+  return raw;
+}
+
+/**
+ * Ensure a Harvester record exists for the given ID. Idempotent — safe to
+ * call before every Harvest Log insert. New harvesters are created with only
+ * harvester_id populated; an HR clerk attaches an Employee record later.
+ */
+export async function ensureHarvester(harvesterId: string): Promise<void> {
+  const id = harvesterId.trim();
+  if (!id) throw new Error('Empty harvester ID');
+
+  const exists = await apiPost<{ message?: { name?: string } }>(
+    'frappe.client.get_value',
+    { doctype: 'Harvester', filters: { harvester_id: id }, fieldname: ['name'] }
+  );
+  if (exists?.message?.name) return;
+
+  await apiPost('frappe.client.insert', {
+    doc: { doctype: 'Harvester', harvester_id: id, employee: '' },
+  }).catch((e) => {
+    // Race: another scan may have created the harvester between our check and
+    // insert. Swallow duplicate-key errors so the scan still proceeds.
+    if (!String(e?.message ?? '').toLowerCase().includes('duplicate')) throw e;
+  });
+}
+
 export async function createHarvestLog(payload: {
   block: string;
   harvester_id: string;
@@ -286,6 +329,102 @@ export async function createHarvestLog(payload: {
     },
   });
   return { name: String(res?.message?.name ?? '') };
+}
+
+/**
+ * One-shot scan handler: parse QR → ensure harvester → create log.
+ * Returns the resolved harvester ID so the UI can display confirmation.
+ */
+export async function logScannedHarvest(
+  scannedQr: string,
+  block: string
+): Promise<{ harvester_id: string; log_name: string }> {
+  const harvester_id = parseHarvesterQr(scannedQr);
+  if (!harvester_id) throw new Error('Invalid QR — no harvester ID found');
+  if (!block) throw new Error('Pick a block before scanning');
+
+  await ensureHarvester(harvester_id);
+  const { name } = await createHarvestLog({
+    block,
+    harvester_id,
+    bucket_count: 1,
+  });
+  return { harvester_id, log_name: name };
+}
+
+/**
+ * Today's unpicked Harvest Logs for a block, oldest first (for FIFO picking).
+ * Mirrors the per-block bucket-count check in the desktop Pickup form.
+ */
+export async function getAvailableBucketsForBlock(
+  block: string
+): Promise<{ available_buckets: number; logs: { name: string; bucket_count: number }[] }> {
+  const today = new Date().toISOString().slice(0, 10);
+  const res = await apiPost<{ message?: any[] }>('frappe.client.get_list', {
+    doctype: 'Harvest Log',
+    fields: ['name', 'bucket_count'],
+    filters: [
+      ['block', '=', block],
+      ['picked_up', '=', 0],
+      ['date', '>=', today],
+    ],
+    order_by: 'creation asc',
+    limit_page_length: 1000,
+  });
+  const rows = Array.isArray(res.message) ? res.message : [];
+  const available = rows.reduce((s: number, r: any) => s + Number(r.bucket_count ?? 0), 0);
+  return {
+    available_buckets: available,
+    logs: rows.map((r: any) => ({ name: String(r.name), bucket_count: Number(r.bucket_count ?? 0) })),
+  };
+}
+
+/**
+ * Per-block summary of how many buckets are available for pickup today.
+ * The Pickup screen uses this to filter the block dropdown down to only the
+ * blocks that have something to collect.
+ */
+export async function getBlocksWithAvailableBuckets(): Promise<
+  { block: string; available_buckets: number }[]
+> {
+  const today = new Date().toISOString().slice(0, 10);
+  const res = await apiPost<{ message?: any[] }>('frappe.client.get_list', {
+    doctype: 'Harvest Log',
+    fields: ['block', 'bucket_count'],
+    filters: [
+      ['picked_up', '=', 0],
+      ['date', '>=', today],
+    ],
+    limit_page_length: 5000,
+  });
+  const rows = Array.isArray(res.message) ? res.message : [];
+  const tally = new Map<string, number>();
+  for (const r of rows) {
+    const b = String(r.block ?? '');
+    if (!b) continue;
+    tally.set(b, (tally.get(b) ?? 0) + Number(r.bucket_count ?? 0));
+  }
+  return Array.from(tally.entries())
+    .filter(([_, v]) => v > 0)
+    .map(([block, available_buckets]) => ({ block, available_buckets }))
+    .sort((a, b) => b.available_buckets - a.available_buckets);
+}
+
+/**
+ * Mark logs as picked_up after a Harvest Pickup is saved (FIFO).
+ * Mirrors the desktop `mark_buckets_as_picked` after_save logic.
+ */
+export async function markLogsPicked(logNames: string[]): Promise<void> {
+  // Run in parallel — each row is a tiny set_value call.
+  await Promise.all(
+    logNames.map((name) =>
+      apiPost('frappe.client.set_value', {
+        doctype: 'Harvest Log',
+        name,
+        fieldname: { picked_up: 1 },
+      })
+    )
+  );
 }
 
 export async function listHarvestLogs(
