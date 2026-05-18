@@ -771,10 +771,11 @@ export async function runFrappeReport(reportName: string, filters: object = {}):
 // ── Coffee Season ────────────────────────────────────────────────────────────
 
 export async function getActiveSeason(): Promise<ActiveSeason | null> {
-  const res = await apiPost<{ message?: any }>(
-    'coffee_harvest.coffee_harvest.doctype.coffee_season.coffee_season.get_active_season',
-    {}
-  );
+  // The cloud Kaitet instance can't run Python module endpoints (custom
+  // doctype, no app code), so both instances expose the active-season helper
+  // as a Server Script API under the same short name. See the
+  // 'Get Active Coffee Season' server scripts on kaitet.local and the cloud.
+  const res = await apiPost<{ message?: any }>('get_active_coffee_season', {});
   const m = res?.message;
   if (!m || !m.name) return null;
   return {
