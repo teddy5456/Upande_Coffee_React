@@ -32,9 +32,22 @@ import DrawerMenu from './src/components/DrawerContent';
 import UpdatePrompt from './src/components/UpdatePrompt';
 import ChangelogModal from './src/components/ChangelogModal';
 import TutorialModal from './src/components/TutorialModal';
+import ErrorBoundary from './src/components/ErrorBoundary';
 import { colors, fontFamily, fontSize, spacing } from './src/theme';
 
 const Tab = createBottomTabNavigator();
+
+/**
+ * Wraps a screen component in an ErrorBoundary so a render-time crash
+ * shows a diagnostic card instead of a blank grey screen.
+ */
+function withBoundary<P extends object>(label: string, Component: React.ComponentType<P>) {
+  return (props: P) => (
+    <ErrorBoundary label={label}>
+      <Component {...props} />
+    </ErrorBoundary>
+  );
+}
 
 const TAB_ICONS: Record<string, { outline: keyof typeof Ionicons.glyphMap; filled: keyof typeof Ionicons.glyphMap }> = {
   Dashboard: { outline: 'home-outline', filled: 'home' },
@@ -138,18 +151,18 @@ function AppContent() {
           },
         })}
       >
-        <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Dashboard' }} />
-        <Tab.Screen name="Harvest" component={HarvestScreen} options={{ title: 'Harvest Log' }} />
-        <Tab.Screen name="Pickup" component={PickupScreen} options={{ title: 'Pickups' }} />
-        <Tab.Screen name="Moisture" component={MoistureScreen} options={{ title: 'Moisture' }} />
-        <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Bookings' }} />
-        <Tab.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports' }} />
+        <Tab.Screen name="Dashboard" component={withBoundary('Dashboard', DashboardScreen)} options={{ title: 'Dashboard' }} />
+        <Tab.Screen name="Harvest" component={withBoundary('Harvest', HarvestScreen)} options={{ title: 'Harvest Log' }} />
+        <Tab.Screen name="Pickup" component={withBoundary('Pickup', PickupScreen)} options={{ title: 'Pickups' }} />
+        <Tab.Screen name="Moisture" component={withBoundary('Moisture', MoistureScreen)} options={{ title: 'Moisture' }} />
+        <Tab.Screen name="Bookings" component={withBoundary('Bookings', BookingsScreen)} options={{ title: 'Bookings' }} />
+        <Tab.Screen name="Reports" component={withBoundary('Reports', ReportsScreen)} options={{ title: 'Reports' }} />
         {/* Screens accessible via the drawer but not the bottom bar */}
-        <Tab.Screen name="Drying" component={DryingScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Drying' }} />
-        <Tab.Screen name="Outturn" component={OutturnScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Outturn Statements' }} />
-        <Tab.Screen name="Payments" component={PaymentsScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Payments' }} />
-        <Tab.Screen name="Season" component={SeasonScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Season' }} />
-        <Tab.Screen name="Settings" component={SettingsScreen} options={{ tabBarItemStyle: { display: 'none' }, title: 'Settings' }} />
+        <Tab.Screen name="Drying" component={withBoundary('Drying', DryingScreen)} options={{ tabBarItemStyle: { display: 'none' }, title: 'Drying' }} />
+        <Tab.Screen name="Outturn" component={withBoundary('Outturn', OutturnScreen)} options={{ tabBarItemStyle: { display: 'none' }, title: 'Outturn Statements' }} />
+        <Tab.Screen name="Payments" component={withBoundary('Payments', PaymentsScreen)} options={{ tabBarItemStyle: { display: 'none' }, title: 'Payments' }} />
+        <Tab.Screen name="Season" component={withBoundary('Season', SeasonScreen)} options={{ tabBarItemStyle: { display: 'none' }, title: 'Season' }} />
+        <Tab.Screen name="Settings" component={withBoundary('Settings', SettingsScreen)} options={{ tabBarItemStyle: { display: 'none' }, title: 'Settings' }} />
       </Tab.Navigator>
 
       <DrawerMenu
