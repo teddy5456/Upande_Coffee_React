@@ -9,6 +9,9 @@ import {
   getUserRoles as getStoredUserRoles,
 } from '../database/settings';
 import { registerAuthFailureHandler, getActiveSeason } from '../services/api';
+import { syncPendingHarvestScans } from '../services/harvest_sync';
+import { getPendingCount } from '../database/harvest_queue';
+import { getBiometricEnabled, setBiometricEnabled as storeBiometricEnabled } from '../database/settings';
 import { preloadSounds, unloadSounds } from '../utils/feedback';
 import { ActiveSeason } from '../types';
 
@@ -32,6 +35,13 @@ interface AppContextType {
   logs: SyncLog[];
   activeSeason: ActiveSeason | null;
   refreshActiveSeason: () => Promise<void>;
+  pendingScans: number;
+  refreshPendingScans: () => Promise<void>;
+  triggerHarvestSync: () => Promise<void>;
+  biometricEnabled: boolean;
+  setBiometricEnabledPersisted: (on: boolean) => Promise<void>;
+  biometricLocked: boolean;
+  setBiometricLocked: (v: boolean) => void;
   pushLog: (type: SyncLog['type'], message: string) => void;
   setLoggedIn: (value: boolean) => void;
   setFullName: (name: string) => void;
@@ -54,6 +64,13 @@ const AppContext = createContext<AppContextType>({
   logs: [],
   activeSeason: null,
   refreshActiveSeason: async () => {},
+  pendingScans: 0,
+  refreshPendingScans: async () => {},
+  triggerHarvestSync: async () => {},
+  biometricEnabled: false,
+  setBiometricEnabledPersisted: async () => {},
+  biometricLocked: false,
+  setBiometricLocked: () => {},
   pushLog: () => {},
   setLoggedIn: () => {},
   setFullName: () => {},
@@ -70,10 +87,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [fullName, setFullName] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [logs, setLogs] = useState<SyncLog[]>([]);
-  const [isSyncing] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [activeSeason, setActiveSeason] = useState<ActiveSeason | null>(null);
+  const [pendingScans, setPendingScans] = useState(0);
+  const [biometricEnabled, setBiometricEnabledState] = useState(false);
+  // biometricLocked starts true on launch only if a session sid is found
+  // AND biometric is enabled — otherwise the lock screen never shows.
+  const [biometricLocked, setBiometricLocked] = useState(false);
   const { isConnected, forceCheck } = useNetworkStatus();
   const prevConnected = useRef<boolean | null>(null);
+  const syncInProgress = useRef(false);
 
   const isHarvestManager = userRoles.some(
     (r) => r === 'System Manager' || r.toLowerCase().includes('coffee harvest manager')
@@ -95,6 +118,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await getDatabase();
       await preloadSounds();
       const auth = await getSid();
+      const bio = await getBiometricEnabled();
+      setBiometricEnabledState(bio);
       if (auth) {
         setLoggedIn(true);
         const name = await getStoredFullName();
@@ -103,6 +128,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (name) setFullName(name);
         if (email) setUserEmail(email);
         if (roles.length > 0) setUserRoles(roles);
+        // Lock the app behind the fingerprint/face prompt only when both
+        // biometric is enabled AND we already have a session — otherwise
+        // we'd lock new users out before they even sign in.
+        if (bio) setBiometricLocked(true);
       }
       setIsReady(true);
     })();
@@ -136,13 +165,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Refresh active season on login + whenever we come back online.
+  const refreshPendingScans = useCallback(async () => {
+    try {
+      setPendingScans(await getPendingCount());
+    } catch {
+      // ignore — DB read failures shouldn't break the UI
+    }
+  }, []);
+
+  const triggerHarvestSync = useCallback(async () => {
+    if (syncInProgress.current) return;
+    syncInProgress.current = true;
+    setIsSyncing(true);
+    try {
+      const r = await syncPendingHarvestScans();
+      if (r.synced > 0) {
+        pushLog('success', `Synced ${r.synced} scan${r.synced === 1 ? '' : 's'}`);
+      }
+      if (r.failed > 0) {
+        pushLog('error', `${r.failed} scan${r.failed === 1 ? '' : 's'} failed to sync`);
+      }
+      await refreshPendingScans();
+    } catch (err: any) {
+      pushLog('error', `Sync error: ${err?.message ?? 'unknown'}`);
+    } finally {
+      setIsSyncing(false);
+      syncInProgress.current = false;
+    }
+  }, [pushLog, refreshPendingScans]);
+
+  const setBiometricEnabledPersisted = useCallback(async (on: boolean) => {
+    await storeBiometricEnabled(on);
+    setBiometricEnabledState(on);
+  }, []);
+
+  // Refresh active season + pending-scan counter on login + reconnect.
   useEffect(() => {
-    if (isReady && isLoggedIn) refreshActiveSeason();
-  }, [isReady, isLoggedIn, refreshActiveSeason]);
+    if (isReady && isLoggedIn) {
+      refreshActiveSeason();
+      refreshPendingScans();
+    }
+  }, [isReady, isLoggedIn, refreshActiveSeason, refreshPendingScans]);
   useEffect(() => {
-    if (isConnected && isReady && isLoggedIn) refreshActiveSeason();
-  }, [isConnected, isReady, isLoggedIn, refreshActiveSeason]);
+    if (isConnected && isReady && isLoggedIn) {
+      refreshActiveSeason();
+      // Best-effort auto-sync when we come back online with queued scans
+      getPendingCount().then((n) => {
+        if (n > 0) triggerHarvestSync();
+      });
+    }
+  }, [isConnected, isReady, isLoggedIn, refreshActiveSeason, triggerHarvestSync]);
 
   const logout = useCallback(async () => {
     await clearAuthStorage();
@@ -171,6 +243,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         logs,
         activeSeason,
         refreshActiveSeason,
+        pendingScans,
+        refreshPendingScans,
+        triggerHarvestSync,
+        biometricEnabled,
+        setBiometricEnabledPersisted,
+        biometricLocked,
+        setBiometricLocked,
         pushLog,
         setLoggedIn,
         setFullName,

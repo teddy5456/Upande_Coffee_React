@@ -23,6 +23,7 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       block TEXT NOT NULL DEFAULT '',
       harvester_id TEXT NOT NULL DEFAULT '',
+      bucket_id TEXT NOT NULL DEFAULT '',
       bucket_count INTEGER NOT NULL DEFAULT 1,
       date TEXT NOT NULL DEFAULT (date('now')),
       remote_name TEXT NOT NULL DEFAULT '',
@@ -65,6 +66,17 @@ async function runMigrations(database: SQLite.SQLiteDatabase): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_pd_synced ON payment_drafts(synced);
   `);
+
+  // ── Migrations for existing installs ────────────────────────────────────
+  // Add bucket_id to harvest_log_entries if it's missing (devices that
+  // installed v1.0.0 before the bucket-QR feature).
+  try {
+    await database.execAsync(
+      `ALTER TABLE harvest_log_entries ADD COLUMN bucket_id TEXT NOT NULL DEFAULT ''`
+    );
+  } catch {
+    // Column already exists — safe to ignore.
+  }
 }
 
 export async function resetDatabase(): Promise<void> {

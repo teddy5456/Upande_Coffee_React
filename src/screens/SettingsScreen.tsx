@@ -7,17 +7,53 @@ import {
   TouchableOpacity,
   TextInput,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { colors, fontFamily, fontSize, spacing, borderRadius } from '../theme';
 import { useApp } from '../context/AppContext';
 import { getApiUrl, setSetting } from '../database/settings';
 import { resetDatabase } from '../database/database';
 
 export default function SettingsScreen() {
-  const { fullName, userEmail, userRoles, isConnected, retryConnection, logout } = useApp();
+  const {
+    fullName, userEmail, userRoles, isConnected, retryConnection, logout,
+    biometricEnabled, setBiometricEnabledPersisted,
+    pendingScans, isSyncing, triggerHarvestSync,
+  } = useApp();
   const [serverUrl, setServerUrl] = useState('');
   const [savedHint, setSavedHint] = useState('');
+  const [bioHardwareReady, setBioHardwareReady] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const hw = await LocalAuthentication.hasHardwareAsync();
+      const enrolled = hw && (await LocalAuthentication.isEnrolledAsync());
+      setBioHardwareReady(!!enrolled);
+    })();
+  }, []);
+
+  async function toggleBiometric() {
+    if (!biometricEnabled) {
+      // Turning it ON — verify hardware + enrollment and ask the user to
+      // authenticate once now, so we never leave them locked out next launch.
+      if (!bioHardwareReady) {
+        Alert.alert(
+          'Biometric unavailable',
+          'Add a fingerprint or face in your device settings first, then come back here.'
+        );
+        return;
+      }
+      const res = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Confirm biometric unlock for Kahawa Trail',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: true,
+      });
+      if (!res.success) return;
+    }
+    await setBiometricEnabledPersisted(!biometricEnabled);
+  }
 
   useEffect(() => {
     (async () => setServerUrl(await getApiUrl()))();
@@ -56,6 +92,59 @@ export default function SettingsScreen() {
           <Row label="Name" value={fullName || '—'} />
           <Row label="Email" value={userEmail || '—'} />
           <Row label="Roles" value={userRoles.length > 0 ? userRoles.slice(0, 2).join(', ') + (userRoles.length > 2 ? ` +${userRoles.length - 2}` : '') : '—'} />
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionLabel}>SECURITY</Text>
+        <View style={styles.card}>
+          <View style={[styles.row, { borderBottomWidth: 0 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Biometric unlock</Text>
+              <Text style={styles.rowHint}>
+                {biometricEnabled
+                  ? 'Open the app with your fingerprint or face. Falls back to password.'
+                  : bioHardwareReady
+                    ? 'Use fingerprint or face to skip the password next time.'
+                    : 'Enroll a fingerprint or face in device settings to enable.'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={toggleBiometric}
+              style={[styles.toggle, biometricEnabled && styles.toggleOn, !bioHardwareReady && !biometricEnabled && { opacity: 0.5 }]}
+              activeOpacity={0.8}
+              disabled={!bioHardwareReady && !biometricEnabled}
+            >
+              <View style={[styles.toggleDot, biometricEnabled && styles.toggleDotOn]} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionLabel}>SYNC</Text>
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Queued scans</Text>
+              <Text style={styles.rowHint}>
+                {pendingScans > 0
+                  ? `${pendingScans} scan${pendingScans === 1 ? '' : 's'} waiting to upload`
+                  : 'All scans synced'}
+              </Text>
+            </View>
+            {pendingScans > 0 ? (
+              <View style={styles.pendingBadge}>
+                <Text style={styles.pendingBadgeText}>{pendingScans}</Text>
+              </View>
+            ) : (
+              <Ionicons name="checkmark-circle" size={20} color="#16A34A" />
+            )}
+          </View>
+          <TouchableOpacity onPress={triggerHarvestSync} disabled={isSyncing} style={[styles.linkBtn, isSyncing && { opacity: 0.6 }]} activeOpacity={0.7}>
+            {isSyncing ? <ActivityIndicator size="small" color={colors.text} /> : <Ionicons name="cloud-upload-outline" size={14} color={colors.text} />}
+            <Text style={styles.linkText}>{isSyncing ? 'Syncing…' : 'Sync now'}</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -168,6 +257,14 @@ const styles = StyleSheet.create({
 
   dangerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   dangerIcon: { width: 30, height: 30, borderRadius: 8, backgroundColor: '#FEF2F2', justifyContent: 'center', alignItems: 'center' },
+
+  toggle: { width: 46, height: 26, borderRadius: 13, backgroundColor: '#E5E5E5', padding: 3, justifyContent: 'center' },
+  toggleOn: { backgroundColor: colors.text },
+  toggleDot: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
+  toggleDotOn: { transform: [{ translateX: 20 }] },
+
+  pendingBadge: { paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: borderRadius.full, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D' },
+  pendingBadgeText: { fontFamily: fontFamily.bold, fontSize: fontSize.xs, color: '#B45309' },
 
   version: { fontFamily: fontFamily.regular, fontSize: fontSize.xs, color: colors.textMuted, textAlign: 'center', marginTop: spacing.lg, paddingBottom: spacing.xl },
 });

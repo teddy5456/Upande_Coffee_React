@@ -15,6 +15,15 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { colors, fontFamily, fontSize, spacing, borderRadius } from '../theme';
 import { onScanSuccess, onScanError } from '../utils/feedback';
 
+export interface RecentScan {
+  /** Stable key — typically the local queue row id. */
+  key: string | number;
+  label: string;
+  sublabel?: string;
+  /** When true, the row shows a small offline pill instead of a sync tick. */
+  pending?: boolean;
+}
+
 interface QRScannerProps {
   visible: boolean;
   title: string;
@@ -26,9 +35,23 @@ interface QRScannerProps {
    */
   onScan: (rawData: string) => Promise<{ label: string; sublabel?: string }>;
   onClose: () => void;
+  /**
+   * Recent scans to display at the top of the scanner — newest first. The
+   * parent owns the source of truth; we just render and forward undo taps.
+   */
+  recentScans?: RecentScan[];
+  onUndo?: (scan: RecentScan) => void;
 }
 
-export default function QRScanner({ visible, title, subtitle, onScan, onClose }: QRScannerProps) {
+export default function QRScanner({
+  visible,
+  title,
+  subtitle,
+  onScan,
+  onClose,
+  recentScans = [],
+  onUndo,
+}: QRScannerProps) {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [busy, setBusy] = useState(false);
@@ -139,6 +162,34 @@ export default function QRScanner({ visible, title, subtitle, onScan, onClose }:
             <Ionicons name="close" size={22} color="#fff" />
           </TouchableOpacity>
         </View>
+
+        {/* Recent scans rail — last 3, newest first; tap trash to undo */}
+        {permission?.granted && recentScans.length > 0 && (
+          <View
+            pointerEvents="box-none"
+            style={[styles.recentRail, { top: insets.top + 64 }]}
+          >
+            {recentScans.slice(0, 3).map((r) => (
+              <View key={String(r.key)} style={styles.recentChip}>
+                <View style={[styles.recentDot, { backgroundColor: r.pending ? '#F59E0B' : '#22C55E' }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.recentLabel} numberOfLines={1}>{r.label}</Text>
+                  {r.sublabel ? <Text style={styles.recentSub} numberOfLines={1}>{r.sublabel}</Text> : null}
+                </View>
+                {onUndo && (
+                  <TouchableOpacity
+                    style={styles.recentDelete}
+                    onPress={() => onUndo(r)}
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="trash-outline" size={14} color="#fff" />
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Reticle + scanning line */}
         {permission?.granted && !overlay && (
@@ -294,6 +345,33 @@ const styles = StyleSheet.create({
   },
   countDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#22C55E' },
   countText: { fontFamily: fontFamily.medium, fontSize: fontSize.xs, color: '#fff' },
+
+  recentRail: {
+    position: 'absolute',
+    left: spacing.md,
+    right: spacing.md,
+    gap: 6,
+    zIndex: 4,
+  },
+  recentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: borderRadius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#ffffff22',
+  },
+  recentDot: { width: 6, height: 6, borderRadius: 3 },
+  recentLabel: { fontFamily: fontFamily.semiBold, fontSize: fontSize.xs, color: '#fff' },
+  recentSub: { fontFamily: fontFamily.regular, fontSize: 10, color: '#ffffffaa', marginTop: 1 },
+  recentDelete: {
+    width: 24, height: 24, borderRadius: 12,
+    backgroundColor: '#ffffff22',
+    justifyContent: 'center', alignItems: 'center',
+  },
 
   permissionBox: { backgroundColor: '#000', justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
   permissionTitle: { fontFamily: fontFamily.bold, fontSize: fontSize.lg, color: '#fff', marginTop: spacing.md },

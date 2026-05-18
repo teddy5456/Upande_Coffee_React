@@ -27,6 +27,7 @@ import PaymentsScreen from './src/screens/PaymentsScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
 import SeasonScreen from './src/screens/SeasonScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import BiometricLockScreen from './src/screens/BiometricLockScreen';
 import DrawerMenu from './src/components/DrawerContent';
 import UpdatePrompt from './src/components/UpdatePrompt';
 import ChangelogModal from './src/components/ChangelogModal';
@@ -50,7 +51,7 @@ const TAB_ICONS: Record<string, { outline: keyof typeof Ionicons.glyphMap; fille
 };
 
 function AppContent() {
-  const { isReady, isLoggedIn } = useApp();
+  const { isReady, isLoggedIn, biometricLocked } = useApp();
   const insets = useSafeAreaInsets();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
@@ -76,6 +77,15 @@ function AppContent() {
     return (
       <>
         <LoginScreen />
+        <StatusBar style="dark" />
+      </>
+    );
+  }
+
+  if (biometricLocked) {
+    return (
+      <>
+        <BiometricLockScreen />
         <StatusBar style="dark" />
       </>
     );

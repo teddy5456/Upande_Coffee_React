@@ -292,6 +292,39 @@ export function parseHarvesterQr(scanned: string): string {
 }
 
 /**
+ * Parse a scanned QR — harvester ID and (optionally) the bucket ID.
+ *
+ * Supported payload shapes:
+ *   - Plain string `H-042` → harvester only
+ *   - Plain string `B-1234` → bucket only (the screen handles pair-mode)
+ *   - JSON `{"harvester_id": "H-042"}` → harvester only
+ *   - JSON `{"bucket_id": "B-1234"}` → bucket only
+ *   - JSON `{"harvester_id": "H-042", "bucket_id": "B-1234"}` → both at once
+ *
+ * We detect "looks like a bucket" by a `B-` / `BUCKET-` / `BKT-` prefix on
+ * raw strings — the harvester QRs at Endebess are numeric/sequential, so this
+ * is unambiguous.
+ */
+export function parseScanPayload(scanned: string): { harvester_id?: string; bucket_id?: string } {
+  if (!scanned) return {};
+  const raw = scanned.trim();
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const out: { harvester_id?: string; bucket_id?: string } = {};
+      if (parsed.harvester_id) out.harvester_id = String(parsed.harvester_id).trim();
+      if (parsed.bucket_id) out.bucket_id = String(parsed.bucket_id).trim();
+      if (out.harvester_id || out.bucket_id) return out;
+    }
+  } catch {
+    // not JSON
+  }
+  // Raw string — distinguish bucket vs harvester by prefix.
+  if (/^(B|BKT|BUCKET)[-_]/i.test(raw)) return { bucket_id: raw };
+  return { harvester_id: raw };
+}
+
+/**
  * Ensure a Harvester record exists for the given ID. Idempotent — safe to
  * call before every Harvest Log insert. New harvesters are created with only
  * harvester_id populated; an HR clerk attaches an Employee record later.
@@ -319,6 +352,7 @@ export async function createHarvestLog(payload: {
   block: string;
   harvester_id: string;
   bucket_count: number;
+  bucket_id?: string;
   date?: string;
 }): Promise<{ name: string }> {
   const res = await apiPost<{ message?: any }>('frappe.client.insert', {
@@ -327,31 +361,43 @@ export async function createHarvestLog(payload: {
       block: payload.block,
       harvester_id: payload.harvester_id,
       bucket_count: payload.bucket_count,
+      ...(payload.bucket_id && { bucket_id: payload.bucket_id }),
       ...(payload.date && { date: payload.date }),
     },
   });
   return { name: String(res?.message?.name ?? '') };
 }
 
+export async function deleteHarvestLog(name: string): Promise<void> {
+  await apiPost('frappe.client.delete', {
+    doctype: 'Harvest Log',
+    name,
+  });
+}
+
 /**
  * One-shot scan handler: parse QR → ensure harvester → create log.
  * Returns the resolved harvester ID so the UI can display confirmation.
+ * Pair-mode (separate harvester + bucket scans) is handled in HarvestScreen.
  */
 export async function logScannedHarvest(
   scannedQr: string,
-  block: string
-): Promise<{ harvester_id: string; log_name: string }> {
-  const harvester_id = parseHarvesterQr(scannedQr);
+  block: string,
+  bucketId?: string
+): Promise<{ harvester_id: string; bucket_id?: string; log_name: string }> {
+  const { harvester_id, bucket_id: qrBucket } = parseScanPayload(scannedQr);
   if (!harvester_id) throw new Error('Invalid QR — no harvester ID found');
   if (!block) throw new Error('Pick a block before scanning');
 
+  const bucket_id = qrBucket ?? bucketId;
   await ensureHarvester(harvester_id);
   const { name } = await createHarvestLog({
     block,
     harvester_id,
     bucket_count: 1,
+    bucket_id,
   });
-  return { harvester_id, log_name: name };
+  return { harvester_id, bucket_id, log_name: name };
 }
 
 /**

@@ -18,12 +18,15 @@ import { colors, fontFamily, fontSize, spacing, borderRadius, shadow } from '../
 import { useApp } from '../context/AppContext';
 import Dropdown, { DropdownOption } from '../components/Dropdown';
 import EmptyState from '../components/EmptyState';
+import QRScanner from '../components/QRScanner';
 import {
   fetchHarvesters,
   createCoffeePayment,
   submitCoffeePayment,
   listCoffeePayments,
   getUnpaidBucketsForHarvester,
+  parseScanPayload,
+  ensureHarvester,
 } from '../services/api';
 import { getCachedHarvesters } from '../database/settings';
 import { successHaptic } from '../utils/feedback';
@@ -61,6 +64,7 @@ export default function PaymentsScreen() {
   const [unpaid, setUnpaid] = useState<{ buckets: number; logs: string[] }>({ buckets: 0, logs: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const harvesterOptions: DropdownOption[] = useMemo(
     () => harvesters.map((h) => ({ value: h.harvester_id || h.name, label: h.harvester_id || h.name, sublabel: h.national_id ?? '' })),
@@ -169,6 +173,34 @@ export default function PaymentsScreen() {
         <Ionicons name="add" size={24} color="#fff" />
       </TouchableOpacity>
 
+      <QRScanner
+        visible={scannerOpen}
+        title="Scan harvester to pay"
+        subtitle={activeSeason?.season_name ? `Season: ${activeSeason.season_name}` : undefined}
+        onScan={async (raw) => {
+          const parsed = parseScanPayload(raw);
+          if (!parsed.harvester_id) throw new Error('Not a harvester QR');
+          const id = parsed.harvester_id;
+          // Auto-create the harvester if we've never seen them — same flow as
+          // the Harvest Log scanner.
+          await ensureHarvester(id);
+          const u = await getUnpaidBucketsForHarvester(id);
+          setHarvester(id);
+          setUnpaid(u);
+          if (u.buckets > 0) setBuckets(String(u.buckets));
+          // Reset rate to the season default so a previous edit doesn't stick
+          setRate(seasonRate);
+          setScannerOpen(false);
+          return {
+            label: id,
+            sublabel: u.buckets > 0
+              ? `${u.buckets} unpaid bucket${u.buckets === 1 ? '' : 's'} · ${(u.buckets * Number(seasonRate)).toLocaleString('en-KE')} KES`
+              : 'No unpaid buckets',
+          };
+        }}
+        onClose={() => setScannerOpen(false)}
+      />
+
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }}>
           <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
@@ -180,7 +212,23 @@ export default function PaymentsScreen() {
             </View>
 
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Dropdown label="Harvester" value={harvester} options={harvesterOptions} onChange={setHarvester} placeholder="Pick harvester…" />
+              <TouchableOpacity
+                style={styles.scanCard}
+                onPress={() => setScannerOpen(true)}
+                activeOpacity={0.85}
+              >
+                <View style={styles.scanCardIcon}>
+                  <Ionicons name="scan" size={20} color="#fff" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.scanCardTitle}>Scan harvester QR</Text>
+                  <Text style={styles.scanCardSub}>Auto-fills harvester + unpaid bucket count</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color="#fff" />
+              </TouchableOpacity>
+
+              <Text style={[styles.fieldLabel, { marginTop: spacing.lg }]}>OR pick manually</Text>
+              <Dropdown label="" value={harvester} options={harvesterOptions} onChange={setHarvester} placeholder="Pick harvester…" />
 
               {harvester && unpaid.buckets > 0 && (
                 <TouchableOpacity
@@ -309,6 +357,23 @@ const styles = StyleSheet.create({
 
   seasonHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.md, paddingHorizontal: spacing.sm },
   seasonHintText: { fontFamily: fontFamily.medium, fontSize: fontSize.xs, color: colors.textSecondary },
+
+  scanCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: borderRadius.md,
+  },
+  scanCardIcon: {
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: '#ffffff22',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  scanCardTitle: { fontFamily: fontFamily.bold, fontSize: fontSize.sm, color: '#fff' },
+  scanCardSub: { fontFamily: fontFamily.regular, fontSize: fontSize.xs, color: '#ffffffaa', marginTop: 2 },
 
   totalRow: {
     flexDirection: 'row',

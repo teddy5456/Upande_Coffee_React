@@ -111,3 +111,13 @@ export const setCachedDryingTables = (rows: any[]) => setCache('drying_tables', 
 
 export const getCachedBatches = () => getCache<any[]>('batches');
 export const setCachedBatches = (rows: any[]) => setCache('batches', rows);
+
+// ── Biometric ────────────────────────────────────────────────────────────────
+
+export async function getBiometricEnabled(): Promise<boolean> {
+  return (await getSetting('biometric_enabled')) === '1';
+}
+
+export async function setBiometricEnabled(on: boolean): Promise<void> {
+  await setSetting('biometric_enabled', on ? '1' : '0');
+}
