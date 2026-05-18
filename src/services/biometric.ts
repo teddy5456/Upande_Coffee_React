@@ -3,39 +3,52 @@
  *
  * Background: expo-local-authentication is a native module. Its JS shim
  * calls into a native binary that has to be compiled into the running APK.
- * Loading the shim (`require('expo-local-authentication')`) is risky when
- * the native side is missing:
+ * If the OTA JS bundle loads the shim on an APK that doesn't ship the
+ * native side, the failure can manifest as a native-layer crash that JS
+ * cannot catch — that's what was force-closing the Settings screen.
  *
- *   - On some Expo SDK versions a missing native module raises a JS error
- *     at module-evaluation time — our try/catch catches that.
- *   - On other devices / Android builds the failure happens in native code
- *     while expo-modules-core probes the registry, producing a native crash
- *     that JS can NOT catch. The app process dies. That's what was crashing
- *     the Settings screen for users running the OTA bundle on top of an APK
- *     that predates the biometric feature.
+ * Detection strategy (in order):
  *
- * The safe path is to check the native module registry FIRST and only
- * `require()` the shim if 'ExpoLocalAuthentication' is registered with
- * either the legacy bridge (NativeModules) or the TurboModule registry.
- * Until the APK includes the native module, both will be empty and we
- * never touch the JS shim.
+ *   1. `expo-modules-core.requireOptionalNativeModule('ExpoLocalAuthentication')`
+ *      This is the official way to probe an Expo-module native binding
+ *      without throwing. Returns null when the native side is missing.
+ *      Works for modules registered with expo-modules-core (SDK 50+),
+ *      which includes expo-local-authentication.
+ *
+ *   2. Legacy `NativeModules.ExpoLocalAuthentication` (older bridge).
+ *
+ *   3. `TurboModuleRegistry.get('ExpoLocalAuthentication')` (new RN arch).
+ *
+ * Only if one of these confirms the native module is present do we
+ * `require('expo-local-authentication')`. That keeps users on OTA-only
+ * (older APK without the native binary) safe while still enabling the
+ * feature for users who've installed a rebuilt APK.
  */
 import { NativeModules } from 'react-native';
 
 let _module: any = null;
 let _attempted = false;
 
-/**
- * Returns true iff the expo-local-authentication native module is present
- * in the running APK. Detects both legacy bridge modules and TurboModules.
- * Never throws — failure modes all collapse to `false`.
- */
 function nativeRegistered(): boolean {
+  // 1) Preferred path — expo-modules-core's official "optional" probe.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const core = require('expo-modules-core');
+    if (core && typeof core.requireOptionalNativeModule === 'function') {
+      const native = core.requireOptionalNativeModule('ExpoLocalAuthentication');
+      if (native) return true;
+    }
+  } catch {
+    // expo-modules-core may not expose requireOptionalNativeModule on
+    // every SDK — fall through to the next probe.
+  }
+
+  // 2) Legacy bridge — still useful on older Expo SDKs.
   try {
     if (NativeModules && (NativeModules as any).ExpoLocalAuthentication) return true;
-  } catch {
-    // Reading the property can throw in some debug bridge configurations.
-  }
+  } catch {}
+
+  // 3) TurboModule registry — for new RN architecture builds.
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const rn = require('react-native');
@@ -43,18 +56,14 @@ function nativeRegistered(): boolean {
     if (reg && typeof reg.get === 'function') {
       if (reg.get('ExpoLocalAuthentication')) return true;
     }
-  } catch {
-    // TurboModuleRegistry isn't exported on older versions — that's fine.
-  }
+  } catch {}
+
   return false;
 }
 
 function getModule(): any {
   if (_attempted) return _module;
   _attempted = true;
-  // Don't even attempt the require() unless the APK contains the native
-  // binary — that's the change that prevents the native crash on devices
-  // running the OTA bundle on top of an older APK.
   if (!nativeRegistered()) return null;
   try {
     _module = require('expo-local-authentication');
