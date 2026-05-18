@@ -1,32 +1,63 @@
 /**
  * Safe wrapper around expo-local-authentication.
  *
- * expo-local-authentication is a *native* module — its JS shim calls into a
- * native binary that has to be compiled into the APK. If a user gets a new
- * JS bundle via OTA but their installed APK predates the native module,
- * `import 'expo-local-authentication'` itself throws on evaluation and the
- * whole bundle fails to launch (expo-updates then auto-rolls back).
+ * Background: expo-local-authentication is a native module. Its JS shim
+ * calls into a native binary that has to be compiled into the running APK.
+ * Loading the shim (`require('expo-local-authentication')`) is risky when
+ * the native side is missing:
  *
- * To avoid that, we lazy-require the module inside a try/catch. If the
- * native side is missing we set _module = null and every wrapper below
- * returns a safe default. The Settings toggle uses `isModuleAvailable()`
- * to show a "Rebuild the app" hint instead of crashing.
+ *   - On some Expo SDK versions a missing native module raises a JS error
+ *     at module-evaluation time — our try/catch catches that.
+ *   - On other devices / Android builds the failure happens in native code
+ *     while expo-modules-core probes the registry, producing a native crash
+ *     that JS can NOT catch. The app process dies. That's what was crashing
+ *     the Settings screen for users running the OTA bundle on top of an APK
+ *     that predates the biometric feature.
+ *
+ * The safe path is to check the native module registry FIRST and only
+ * `require()` the shim if 'ExpoLocalAuthentication' is registered with
+ * either the legacy bridge (NativeModules) or the TurboModule registry.
+ * Until the APK includes the native module, both will be empty and we
+ * never touch the JS shim.
  */
+import { NativeModules } from 'react-native';
 
 let _module: any = null;
 let _attempted = false;
 
+/**
+ * Returns true iff the expo-local-authentication native module is present
+ * in the running APK. Detects both legacy bridge modules and TurboModules.
+ * Never throws — failure modes all collapse to `false`.
+ */
+function nativeRegistered(): boolean {
+  try {
+    if (NativeModules && (NativeModules as any).ExpoLocalAuthentication) return true;
+  } catch {
+    // Reading the property can throw in some debug bridge configurations.
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const rn = require('react-native');
+    const reg = rn?.TurboModuleRegistry;
+    if (reg && typeof reg.get === 'function') {
+      if (reg.get('ExpoLocalAuthentication')) return true;
+    }
+  } catch {
+    // TurboModuleRegistry isn't exported on older versions — that's fine.
+  }
+  return false;
+}
+
 function getModule(): any {
   if (_attempted) return _module;
   _attempted = true;
+  // Don't even attempt the require() unless the APK contains the native
+  // binary — that's the change that prevents the native crash on devices
+  // running the OTA bundle on top of an older APK.
+  if (!nativeRegistered()) return null;
   try {
-    // require (not import) so the resolution happens at call time, not
-    // module evaluation. Wrapped in try/catch so a missing native module
-    // doesn't crash the JS bundle.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     _module = require('expo-local-authentication');
-    // Some platforms return an object whose function calls throw. Verify
-    // that the expected function exists before considering the module live.
     if (!_module || typeof _module.hasHardwareAsync !== 'function') {
       _module = null;
     }
