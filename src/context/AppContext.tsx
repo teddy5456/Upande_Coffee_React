@@ -114,26 +114,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Mount-time init. Every step is wrapped so a single failure can't
+    // strand the user on the boot spinner — `setIsReady(true)` lives in a
+    // `finally` so the navigator always renders eventually.
     (async () => {
-      await getDatabase();
-      await preloadSounds();
-      const auth = await getSid();
-      const bio = await getBiometricEnabled();
-      setBiometricEnabledState(bio);
-      if (auth) {
-        setLoggedIn(true);
-        const name = await getStoredFullName();
-        const email = await getStoredUserEmail();
-        const roles = await getStoredUserRoles();
-        if (name) setFullName(name);
-        if (email) setUserEmail(email);
-        if (roles.length > 0) setUserRoles(roles);
-        // Lock the app behind the fingerprint/face prompt only when both
-        // biometric is enabled AND we already have a session — otherwise
-        // we'd lock new users out before they even sign in.
-        if (bio) setBiometricLocked(true);
+      try {
+        try { await getDatabase(); } catch (e) { console.warn('init: getDatabase', e); }
+        try { await preloadSounds(); } catch (e) { console.warn('init: preloadSounds', e); }
+
+        let auth: string | null = null;
+        try { auth = await getSid(); } catch (e) { console.warn('init: getSid', e); }
+
+        let bio = false;
+        try { bio = await getBiometricEnabled(); } catch (e) { console.warn('init: getBiometricEnabled', e); }
+        setBiometricEnabledState(bio);
+
+        if (auth) {
+          setLoggedIn(true);
+          try {
+            const name = await getStoredFullName();
+            if (name) setFullName(name);
+          } catch (e) { console.warn('init: getStoredFullName', e); }
+          try {
+            const email = await getStoredUserEmail();
+            if (email) setUserEmail(email);
+          } catch (e) { console.warn('init: getStoredUserEmail', e); }
+          try {
+            const roles = await getStoredUserRoles();
+            if (roles.length > 0) setUserRoles(roles);
+          } catch (e) { console.warn('init: getStoredUserRoles', e); }
+          // Lock the app behind the fingerprint/face prompt only when both
+          // biometric is enabled AND we already have a session — otherwise
+          // we'd lock new users out before they even sign in.
+          if (bio) setBiometricLocked(true);
+        }
+      } finally {
+        setIsReady(true);
       }
-      setIsReady(true);
     })();
     return () => { unloadSounds(); };
   }, []);
