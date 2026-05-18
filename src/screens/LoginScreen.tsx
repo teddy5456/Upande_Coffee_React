@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,12 +33,22 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [restored, setRestored] = useState<{ url: boolean; email: boolean }>({ url: false, email: false });
+
+  const emailRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
 
   useEffect(() => {
     (async () => {
       const [savedUrl, savedEmail] = await Promise.all([getApiUrl(), getUserEmail()]);
-      if (savedUrl) setServerUrl(savedUrl);
-      if (savedEmail) setEmail(savedEmail);
+      if (savedUrl) {
+        setServerUrl(savedUrl);
+        setRestored((r) => ({ ...r, url: true }));
+      }
+      if (savedEmail) {
+        setEmail(savedEmail);
+        setRestored((r) => ({ ...r, email: true }));
+      }
     })();
   }, []);
 
@@ -93,7 +103,10 @@ export default function LoginScreen() {
 
         <View style={styles.card}>
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Server URL</Text>
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Server URL</Text>
+              {restored.url ? <Text style={styles.savedHint}>SAVED</Text> : null}
+            </View>
             <View style={styles.inputWrapper}>
               <Ionicons name="globe-outline" size={18} color={colors.textMuted} style={styles.inputIcon} />
               <TextInput
@@ -106,15 +119,25 @@ export default function LoginScreen() {
                 autoCorrect={false}
                 keyboardType="url"
                 editable={!loading}
+                returnKeyType="next"
+                onSubmitEditing={() => emailRef.current?.focus()}
+                blurOnSubmit={false}
+                autoComplete="url"
+                textContentType="URL"
+                importantForAutofill="yes"
               />
             </View>
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Email</Text>
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Email</Text>
+              {restored.email ? <Text style={styles.savedHint}>SAVED</Text> : null}
+            </View>
             <View style={styles.inputWrapper}>
               <Ionicons name="mail-outline" size={18} color={colors.textMuted} style={styles.inputIcon} />
               <TextInput
+                ref={emailRef}
                 style={styles.input}
                 value={email}
                 onChangeText={setEmail}
@@ -124,6 +147,15 @@ export default function LoginScreen() {
                 autoCorrect={false}
                 keyboardType="email-address"
                 editable={!loading}
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                blurOnSubmit={false}
+                // 'username' (rather than 'email') is what Google Password
+                // Manager looks for to pair this field with the password
+                // field below — without it, no save-credentials prompt fires.
+                autoComplete="username"
+                textContentType="username"
+                importantForAutofill="yes"
               />
             </View>
           </View>
@@ -133,6 +165,7 @@ export default function LoginScreen() {
             <View style={styles.inputWrapper}>
               <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} style={styles.inputIcon} />
               <TextInput
+                ref={passwordRef}
                 style={[styles.input, styles.passwordInput]}
                 value={password}
                 onChangeText={setPassword}
@@ -140,6 +173,14 @@ export default function LoginScreen() {
                 placeholderTextColor={colors.textMuted}
                 secureTextEntry={!showPassword}
                 editable={!loading}
+                returnKeyType="go"
+                onSubmitEditing={handleLogin}
+                // 'current-password' triggers Google Smart Lock / iOS
+                // Keychain to offer saving credentials after a successful
+                // login (and to autofill on subsequent opens).
+                autoComplete="current-password"
+                textContentType="password"
+                importantForAutofill="yes"
               />
               <TouchableOpacity style={styles.eyeButton} onPress={() => setShowPassword(!showPassword)}>
                 <Ionicons
@@ -208,11 +249,21 @@ const styles = StyleSheet.create({
     ...shadow.md,
   },
   inputGroup: { marginBottom: spacing.lg },
+  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
   label: {
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.sm,
     color: colors.text,
-    marginBottom: spacing.sm,
+  },
+  savedHint: {
+    fontFamily: fontFamily.semiBold,
+    fontSize: 9,
+    color: '#16A34A',
+    letterSpacing: 0.8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    backgroundColor: '#DCFCE7',
+    borderRadius: 4,
   },
   inputWrapper: {
     flexDirection: 'row',
