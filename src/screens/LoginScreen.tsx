@@ -22,7 +22,10 @@ import {
   setCsrfToken,
   setFullName as storeFullName,
   setUserEmail as storeUserEmail,
+  getSid,
+  getBiometricEnabled,
 } from '../database/settings';
+import * as Biometric from '../services/biometric';
 import { colors, fontFamily, fontSize, spacing, borderRadius, shadow } from '../theme';
 
 export default function LoginScreen() {
@@ -34,13 +37,25 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [restored, setRestored] = useState<{ url: boolean; email: boolean }>({ url: false, email: false });
+  // Biometric login is available when:
+  //   1. biometric_enabled was turned on in Settings, AND
+  //   2. a session sid is still stored (Sign Out preserves it on purpose,
+  //      Forget Device wipes it), AND
+  //   3. the native biometric module is in the running APK.
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioBusy, setBioBusy] = useState(false);
 
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
 
   useEffect(() => {
     (async () => {
-      const [savedUrl, savedEmail] = await Promise.all([getApiUrl(), getUserEmail()]);
+      const [savedUrl, savedEmail, savedSid, bioOn] = await Promise.all([
+        getApiUrl(),
+        getUserEmail(),
+        getSid(),
+        getBiometricEnabled(),
+      ]);
       if (savedUrl) {
         setServerUrl(savedUrl);
         setRestored((r) => ({ ...r, url: true }));
@@ -49,8 +64,30 @@ export default function LoginScreen() {
         setEmail(savedEmail);
         setRestored((r) => ({ ...r, email: true }));
       }
+      setBioAvailable(bioOn && !!savedSid && Biometric.isModuleAvailable());
     })();
   }, []);
+
+  const handleBiometricLogin = async () => {
+    setBioBusy(true);
+    setError('');
+    try {
+      const res = await Biometric.authenticate({
+        promptMessage: 'Unlock Kahawa Trail',
+        fallbackLabel: 'Use password',
+        cancelLabel: 'Cancel',
+      });
+      if (res.success) {
+        // Session sid is still in storage from the previous login. Flipping
+        // logged-in to true takes the existing context the rest of the way.
+        setLoggedIn(true);
+      } else if (res.error && res.error !== 'user_cancel' && res.error !== 'system_cancel') {
+        setError('Biometric sign-in failed. Use your password instead.');
+      }
+    } finally {
+      setBioBusy(false);
+    }
+  };
 
   const handleLogin = async () => {
     if (!serverUrl.trim()) return setError('Server URL is required');
@@ -100,6 +137,29 @@ export default function LoginScreen() {
           <Text style={styles.appName}>Kahawa Trail</Text>
           <Text style={styles.subtitle}>From cherry to dispatch</Text>
         </View>
+
+        {bioAvailable ? (
+          <View style={styles.bioBlock}>
+            <TouchableOpacity
+              style={[styles.bioButton, bioBusy && { opacity: 0.7 }]}
+              onPress={handleBiometricLogin}
+              disabled={bioBusy || loading}
+              activeOpacity={0.85}
+            >
+              {bioBusy ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Ionicons name="finger-print" size={20} color="#fff" />
+              )}
+              <Text style={styles.bioButtonText}>Continue with fingerprint</Text>
+            </TouchableOpacity>
+            <View style={styles.bioDivider}>
+              <View style={styles.bioDividerLine} />
+              <Text style={styles.bioDividerText}>OR USE PASSWORD</Text>
+              <View style={styles.bioDividerLine} />
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.card}>
           <View style={styles.inputGroup}>
@@ -297,6 +357,31 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.sm,
     color: colors.error,
+  },
+  bioBlock: { marginBottom: spacing.lg },
+  bioButton: {
+    backgroundColor: colors.primary,
+    borderRadius: borderRadius.md,
+    padding: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    ...shadow.sm,
+  },
+  bioButtonText: { fontFamily: fontFamily.bold, fontSize: fontSize.md, color: '#fff' },
+  bioDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.lg,
+    gap: spacing.md,
+  },
+  bioDividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  bioDividerText: {
+    fontFamily: fontFamily.semiBold,
+    fontSize: 10,
+    color: colors.textMuted,
+    letterSpacing: 1.2,
   },
   loginButton: {
     backgroundColor: colors.primary,

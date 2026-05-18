@@ -49,6 +49,7 @@ interface AppContextType {
   setUserRoles: (roles: string[]) => void;
   retryConnection: () => Promise<void>;
   logout: () => Promise<void>;
+  forgetDevice: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType>({
@@ -78,6 +79,7 @@ const AppContext = createContext<AppContextType>({
   setUserRoles: () => {},
   retryConnection: async () => {},
   logout: async () => {},
+  forgetDevice: async () => {},
 });
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -233,8 +235,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isConnected, isReady, isLoggedIn, refreshActiveSeason, triggerHarvestSync]);
 
+  /**
+   * Soft sign-out. Drops the user back to the LoginScreen but keeps the
+   * stored session so a biometric tap (or fresh password sign-in) can
+   * restore them quickly. Used for the drawer / settings 'Sign Out' button.
+   *
+   * Why not wipe sid here? Because users who set up biometric expect their
+   * device to still recognise them after Sign Out — the fingerprint is the
+   * gate. To fully unauthorize the device we expose `forgetDevice` below.
+   */
   const logout = useCallback(async () => {
+    setLoggedIn(false);
+    setBiometricLocked(false);
+  }, []);
+
+  /**
+   * Hard sign-out. Wipes the saved session, name/email/roles, and disables
+   * biometric. Use this when handing the phone to a different harvest clerk
+   * or when actually leaving the device.
+   */
+  const forgetDevice = useCallback(async () => {
     await clearAuthStorage();
+    await storeBiometricEnabled(false);
+    setBiometricEnabledState(false);
+    setBiometricLocked(false);
     setLoggedIn(false);
     setFullName('');
     setUserEmail('');
@@ -242,8 +266,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    registerAuthFailureHandler(() => logout());
-  }, [logout]);
+    // 401 from the server means the stored sid no longer works — that's a
+    // hard auth failure, so call forgetDevice (drops sid + biometric).
+    registerAuthFailureHandler(() => forgetDevice());
+  }, [forgetDevice]);
 
   return (
     <AppContext.Provider
@@ -274,6 +300,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setUserRoles,
         retryConnection,
         logout,
+        forgetDevice,
       }}
     >
       {children}

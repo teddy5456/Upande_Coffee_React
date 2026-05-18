@@ -18,7 +18,7 @@ import { resetDatabase } from '../database/database';
 
 export default function SettingsScreen() {
   const {
-    fullName, userEmail, userRoles, isConnected, retryConnection, logout,
+    fullName, userEmail, userRoles, isConnected, retryConnection, logout, forgetDevice,
     biometricEnabled, setBiometricEnabledPersisted,
     pendingScans, isSyncing, triggerHarvestSync,
   } = useApp();
@@ -226,10 +226,40 @@ export default function SettingsScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.rowLabel, { color: colors.error }]}>Sign Out</Text>
-              <Text style={styles.rowHint}>You'll need to log in again.</Text>
+              <Text style={styles.rowHint}>
+                {biometricEnabled
+                  ? 'Drops you back to the login screen. Fingerprint will still recognise you on return.'
+                  : "You'll need to log in again."}
+              </Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </TouchableOpacity>
+
+          {biometricEnabled ? (
+            <TouchableOpacity
+              onPress={() =>
+                Alert.alert(
+                  'Forget this device?',
+                  'Wipes the saved session and turns off biometric. Use this if a different harvest clerk is taking over the phone.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Forget', style: 'destructive', onPress: () => forgetDevice() },
+                  ]
+                )
+              }
+              style={styles.dangerRow}
+              activeOpacity={0.7}
+            >
+              <View style={styles.dangerIcon}>
+                <Ionicons name="trash-bin-outline" size={16} color={colors.error} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowLabel, { color: colors.error }]}>Forget this device</Text>
+                <Text style={styles.rowHint}>Clear session and disable fingerprint completely.</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
