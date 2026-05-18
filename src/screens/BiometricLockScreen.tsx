@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as LocalAuthentication from 'expo-local-authentication';
+import * as Biometric from '../services/biometric';
 import { useApp } from '../context/AppContext';
 import { colors, fontFamily, fontSize, spacing, borderRadius, shadow } from '../theme';
 
@@ -21,9 +21,16 @@ export default function BiometricLockScreen() {
     setBusy(true);
     setError(null);
     try {
-      const compat = await LocalAuthentication.hasHardwareAsync();
+      if (!Biometric.isModuleAvailable()) {
+        // Bundle was OTA-shipped to an older binary without the native
+        // module. Don't strand the user — auto-unlock and prompt them to
+        // re-enable biometric after rebuilding.
+        setBiometricLocked(false);
+        return;
+      }
+      const compat = await Biometric.hasHardware();
       setHasHardware(compat);
-      const enrolled = compat && (await LocalAuthentication.isEnrolledAsync());
+      const enrolled = compat && (await Biometric.isEnrolled());
       if (!compat || !enrolled) {
         setError(
           compat
@@ -32,7 +39,7 @@ export default function BiometricLockScreen() {
         );
         return;
       }
-      const res = await LocalAuthentication.authenticateAsync({
+      const res = await Biometric.authenticate({
         promptMessage: 'Unlock Kahawa Trail',
         fallbackLabel: 'Use password',
         cancelLabel: 'Cancel',

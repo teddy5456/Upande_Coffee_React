@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as LocalAuthentication from 'expo-local-authentication';
+import * as Biometric from '../services/biometric';
 import { colors, fontFamily, fontSize, spacing, borderRadius } from '../theme';
 import { useApp } from '../context/AppContext';
 import { getApiUrl, setSetting } from '../database/settings';
@@ -25,19 +25,29 @@ export default function SettingsScreen() {
   const [serverUrl, setServerUrl] = useState('');
   const [savedHint, setSavedHint] = useState('');
   const [bioHardwareReady, setBioHardwareReady] = useState<boolean | null>(null);
+  const bioModuleAvailable = Biometric.isModuleAvailable();
 
   useEffect(() => {
     (async () => {
-      const hw = await LocalAuthentication.hasHardwareAsync();
-      const enrolled = hw && (await LocalAuthentication.isEnrolledAsync());
+      if (!bioModuleAvailable) {
+        setBioHardwareReady(false);
+        return;
+      }
+      const hw = await Biometric.hasHardware();
+      const enrolled = hw && (await Biometric.isEnrolled());
       setBioHardwareReady(!!enrolled);
     })();
-  }, []);
+  }, [bioModuleAvailable]);
 
   async function toggleBiometric() {
     if (!biometricEnabled) {
-      // Turning it ON — verify hardware + enrollment and ask the user to
-      // authenticate once now, so we never leave them locked out next launch.
+      if (!bioModuleAvailable) {
+        Alert.alert(
+          'Update needed',
+          'Biometric unlock needs a newer build of the app. Reinstall the latest APK from your usual install link, then come back here.'
+        );
+        return;
+      }
       if (!bioHardwareReady) {
         Alert.alert(
           'Biometric unavailable',
@@ -45,7 +55,7 @@ export default function SettingsScreen() {
         );
         return;
       }
-      const res = await LocalAuthentication.authenticateAsync({
+      const res = await Biometric.authenticate({
         promptMessage: 'Confirm biometric unlock for Kahawa Trail',
         cancelLabel: 'Cancel',
         disableDeviceFallback: true,
@@ -102,18 +112,24 @@ export default function SettingsScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.rowLabel}>Biometric unlock</Text>
               <Text style={styles.rowHint}>
-                {biometricEnabled
-                  ? 'Open the app with your fingerprint or face. Falls back to password.'
-                  : bioHardwareReady
-                    ? 'Use fingerprint or face to skip the password next time.'
-                    : 'Enroll a fingerprint or face in device settings to enable.'}
+                {!bioModuleAvailable
+                  ? 'Install the latest app build to enable fingerprint or face unlock.'
+                  : biometricEnabled
+                    ? 'Open the app with your fingerprint or face. Falls back to password.'
+                    : bioHardwareReady
+                      ? 'Use fingerprint or face to skip the password next time.'
+                      : 'Enroll a fingerprint or face in device settings to enable.'}
               </Text>
             </View>
             <TouchableOpacity
               onPress={toggleBiometric}
-              style={[styles.toggle, biometricEnabled && styles.toggleOn, !bioHardwareReady && !biometricEnabled && { opacity: 0.5 }]}
+              style={[
+                styles.toggle,
+                biometricEnabled && styles.toggleOn,
+                (!bioModuleAvailable || (!bioHardwareReady && !biometricEnabled)) && { opacity: 0.5 },
+              ]}
               activeOpacity={0.8}
-              disabled={!bioHardwareReady && !biometricEnabled}
+              disabled={!bioModuleAvailable || (!bioHardwareReady && !biometricEnabled)}
             >
               <View style={[styles.toggleDot, biometricEnabled && styles.toggleDotOn]} />
             </TouchableOpacity>
