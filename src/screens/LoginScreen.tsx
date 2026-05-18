@@ -138,29 +138,6 @@ export default function LoginScreen() {
           <Text style={styles.subtitle}>From cherry to dispatch</Text>
         </View>
 
-        {bioAvailable ? (
-          <View style={styles.bioBlock}>
-            <TouchableOpacity
-              style={[styles.bioButton, bioBusy && { opacity: 0.7 }]}
-              onPress={handleBiometricLogin}
-              disabled={bioBusy || loading}
-              activeOpacity={0.85}
-            >
-              {bioBusy ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Ionicons name="finger-print" size={20} color="#fff" />
-              )}
-              <Text style={styles.bioButtonText}>Continue with fingerprint</Text>
-            </TouchableOpacity>
-            <View style={styles.bioDivider}>
-              <View style={styles.bioDividerLine} />
-              <Text style={styles.bioDividerText}>OR USE PASSWORD</Text>
-              <View style={styles.bioDividerLine} />
-            </View>
-          </View>
-        ) : null}
-
         <View style={styles.card}>
           <View style={styles.inputGroup}>
             <View style={styles.labelRow}>
@@ -275,6 +252,27 @@ export default function LoginScreen() {
             )}
           </TouchableOpacity>
         </View>
+
+        {/* Biometric shortcut — icon-only round button anchored at the bottom
+            of the scroll content. Only shown when biometric is set up and a
+            session sid is in local storage to unlock. */}
+        {bioAvailable ? (
+          <View style={styles.bioFooter}>
+            <TouchableOpacity
+              style={[styles.bioFab, bioBusy && { opacity: 0.7 }]}
+              onPress={handleBiometricLogin}
+              disabled={bioBusy || loading}
+              activeOpacity={0.8}
+              accessibilityLabel="Sign in with fingerprint"
+            >
+              {bioBusy ? (
+                <ActivityIndicator size="small" color={colors.text} />
+              ) : (
+                <Ionicons name="finger-print" size={28} color={colors.text} />
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -358,30 +356,20 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     color: colors.error,
   },
-  bioBlock: { marginBottom: spacing.lg },
-  bioButton: {
-    backgroundColor: colors.primary,
-    borderRadius: borderRadius.md,
-    padding: spacing.lg,
-    flexDirection: 'row',
+  bioFooter: {
+    marginTop: spacing.xl,
     alignItems: 'center',
+  },
+  bioFab: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.surface,
     justifyContent: 'center',
-    gap: spacing.sm,
-    ...shadow.sm,
-  },
-  bioButtonText: { fontFamily: fontFamily.bold, fontSize: fontSize.md, color: '#fff' },
-  bioDivider: {
-    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: spacing.lg,
-    gap: spacing.md,
-  },
-  bioDividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
-  bioDividerText: {
-    fontFamily: fontFamily.semiBold,
-    fontSize: 10,
-    color: colors.textMuted,
-    letterSpacing: 1.2,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.md,
   },
   loginButton: {
     backgroundColor: colors.primary,
